@@ -4,7 +4,7 @@
 
 替换英雄机与敌机的子弹贴图，以及回血、火力、超级火力、冻结和炸弹五种道具贴图。命中后仍存活的敌机会迸出火花，被击毁的敌机会播放火球爆炸。拾取炸弹时，从拾取位置画出扩散的冲击波，并在被炸毁的敌机处播放爆炸。
 
-拾取冻结道具后，停住的敌机会换成带蓝色冰层和亮边的冻结贴图。减速的敌机保留机身主色，机翼和引擎边缘有薄霜。两种状态还会显示跟随机身的冰晶与光环。
+拾取冻结道具后，停住的敌机会换成带蓝色冰层和亮边的冻结贴图。减速的敌机保留机身主色，机翼和引擎边缘有薄霜。
 
 英雄弹使用蓝白长弹，敌机弹使用橙红短弹。五种道具分别用十字、箭头、闪电、雪花和引信表达用途。
 
@@ -21,7 +21,7 @@
 
 拾取炸弹时走同一个流程。规则先产生冲击波通知，再逐架调用原有炸弹规则。阵亡、只是受伤和免疫三种结果各自对应不同的画面反馈。
 
-冻结道具仍然逐架调用 `onFreeze()`。绘制每架敌机时，`GameImages` 读取这一帧的冷冻状态并选出贴图。`GameRenderer` 用同一组机身坐标画图，并在冷冻状态下叠上光环和冰晶。这样敌机解冻或被击毁时，画面会跟着更新。
+冻结道具仍然逐架调用 `onFreeze()`。绘制每架敌机时，`GameImages` 读取这一帧的冷冻状态并选出贴图。`GameRenderer` 用机身的当前坐标和原有尺寸画图。敌机解冻时会切回原贴图，被击毁时会从绘制列表中移除。
 
 ## 关键代码
 
@@ -125,7 +125,7 @@ Bitmap getEnemy(AbstractFlyingObject enemy) {
 - `enemy.hasColdEffect()` 返回 `false` 时直接取得常态图。最后一行的 `条件 ? A : B` 会在条件成立时返回 `A`，其他情况返回 `B`。例如被减速的 `ELITE_PRO` 会从 `slowedEnemies` 中取 `elite_pro_slowed.png`，继续按原来的机身宽高与当前坐标绘制。
 - 精英敌机被冻结后会画 `elite_frozen.png`。每 40 毫秒更新一次，4 秒一共是 100 次更新。第 100 次更新把速度除数恢复为 `1`，这一帧重新画 `elite.png`。普通敌机的冻结没有倒计时，所以冰霜保留到它离场。首领有两张素材，现有规则让它免疫冻结，道具触发后仍显示常态图。 [EliteEnemy.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/aircraft/EliteEnemy.java)
 
-`CombatEffectsRenderer.drawFrost()` 每帧读取当前的机身坐标，以它为中心绘制一圈细光环。`Path` 记录冰晶的顶点，`Canvas.drawPath()` 把这些顶点围成的形状涂出来。冰晶的位置由机身中心与宽高计算，所以敌机移动时冰晶也会移动。画完敌机后，爆炸等短动画仍然按上一节的方式播放。 [CombatEffectsRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/CombatEffectsRenderer.java)
+机身绘制只需要选出的贴图。敌机被击毁时，规则代码把这架敌机移出列表，再由短动画显示爆炸。 [GameRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameRenderer.java)
 
 ## 素材与生成提示词
 
@@ -197,7 +197,7 @@ Use case: identity-preserve. Asset type: transparent top-down 2D enemy aircraft 
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-已通过上述 Gradle 检查。Android 的 14 项规则测试覆盖了命中、炸弹、单帧通知，以及冻结道具的拾取、限时解冻、普通敌机持续冻结、减速和首领免疫。API 36 的贴图测试为五种机型逐一模拟完全冻结、减速和恢复，检查每种状态读取的资源，3 项 SQLite 回归测试也通过。在模拟器战斗帧中另外查看了拾取道具后完全冻结的精英敌机、减速的精英 Pro，以及恢复原贴图的精英敌机。 [GameImagesColdStateTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/GameImagesColdStateTest.java)
+已通过上述 Gradle 检查。Android 的 14 项规则测试覆盖了命中、炸弹、单帧通知，以及冻结道具的拾取、限时解冻、普通敌机持续冻结、减速和首领免疫。API 36 的贴图测试为五种机型逐一模拟完全冻结、减速和恢复，检查每种状态读取的资源，3 项 SQLite 回归测试也通过。在模拟器战斗帧中检查了完全冻结的精英敌机、减速的精英 Pro，以及恢复原贴图的精英敌机。冻结和减速的画面都只绘制对应的机身贴图。 [GameImagesColdStateTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/GameImagesColdStateTest.java)
 
 ## 实现中遇到的问题
 
