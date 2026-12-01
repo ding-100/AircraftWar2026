@@ -22,6 +22,12 @@ public final class MainActivity extends Activity {
         findViewById(R.id.play_easy).setOnClickListener(view -> launch(Difficulty.EASY));
         findViewById(R.id.play_normal).setOnClickListener(view -> launch(Difficulty.NORMAL));
         findViewById(R.id.play_hard).setOnClickListener(view -> launch(Difficulty.HARD));
+        findViewById(R.id.play_online).setOnClickListener(view ->
+                ServerAddressDialog.show(this, R.string.online_battle, host ->
+                        startActivity(GameActivity.createBattleIntent(this, host, MusicSettings.isEnabled(this)))));
+        findViewById(R.id.show_cloud_ranking).setOnClickListener(view ->
+                ServerAddressDialog.show(this, R.string.cloud_rank_title, host ->
+                        startActivity(CloudRankActivity.createIntent(this, host))));
         findViewById(R.id.show_ranking).setOnClickListener(view ->
                 startActivity(RankActivity.createIntent(this, Difficulty.EASY)));
     }

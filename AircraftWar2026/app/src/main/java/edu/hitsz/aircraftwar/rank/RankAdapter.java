@@ -75,9 +75,13 @@ public final class RankAdapter extends BaseAdapter {
         views.name().setText(entry.name());
         views.time().setText(dateFormat.format(new Date(entry.playedAt())));
         views.score().setText(scoreFormat.format(entry.score()));
-        views.delete().setContentDescription(context.getString(R.string.delete_rank_accessible,
-                entry.name()));
-        views.delete().setOnClickListener(view -> onDelete.accept(entry));
+        if (onDelete == null) {
+            views.delete().setVisibility(View.GONE);
+        } else {
+            views.delete().setContentDescription(context.getString(R.string.delete_rank_accessible,
+                    entry.name()));
+            views.delete().setOnClickListener(view -> onDelete.accept(entry));
+        }
         return row;
     }
 

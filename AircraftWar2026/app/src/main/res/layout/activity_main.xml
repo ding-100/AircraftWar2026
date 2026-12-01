@@ -103,6 +103,30 @@
             android:text="@string/music_switch"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_12"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/play_online"
+                style="@style/Widget.AircraftWar.SecondaryButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/online_battle" />
+
+            <Button
+                android:id="@+id/show_cloud_ranking"
+                style="@style/Widget.AircraftWar.SecondaryButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/space_8"
+                android:layout_weight="1"
+                android:text="@string/cloud_rank_title" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/show_ranking"
             style="@style/Widget.AircraftWar.SecondaryButton"

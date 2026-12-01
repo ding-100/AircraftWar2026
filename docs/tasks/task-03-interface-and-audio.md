@@ -108,7 +108,10 @@ private boolean handleGameMessage(Message message) {
     if (audio != null) {
         audio.playEvents(frame.events());
     }
-    if (frame.events().contains(GameEvent.GAME_OVER)) {
+    boolean gameOver = frame.events().contains(GameEvent.GAME_OVER);
+    if (battle != null) {
+        battle.reportScore(frame.score(), gameOver);
+    } else if (gameOver) {
         finalScore = frame.score();
         showResult();
     }
@@ -118,7 +121,7 @@ private boolean handleGameMessage(Message message) {
 
 1. `message.what` 是发送时填写的类型。先确认消息属于游戏帧，界面也没有关闭，再往下处理。
 2. `message.obj` 可携带各种对象。括号中的 `BaseGame.FrameEvents` 是强制类型转换，告诉 Java 这里要按实际放进去的类型取值。检查类型编号后再转换，有助于让发送端与接收端对齐。
-3. 如果有音频对象，先按事件播放声音。包含 `GAME_OVER` 时，用消息中的分数设置 `finalScore`，再弹出结算。返回 `true` 表示该回调已处理这条消息。每局只产生一次结束事件。
+3. 如果有音频对象，先按事件播放声音。单人模式收到 `GAME_OVER` 后，用消息中的分数设置 `finalScore`，再弹出结算。当前版本的双人模式会把同一事件转交给实验五的 `BattleMatch`，等服务端结算。返回 `true` 表示该回调已处理这条消息。每局只产生一次结束事件。
 
 ### 5. 首领配乐如何接替普通配乐
 

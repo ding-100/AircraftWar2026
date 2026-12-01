@@ -66,7 +66,7 @@ public interface RankDao {
 ```
 
 - `interface` 约定方法名称、参数和返回值。比如页面知道只要传一个 `Difficulty`，`list()` 就会返回该难度的一组成绩。
-- `List<RankEntry>` 是泛型列表，尖括号里的 `RankEntry` 规定每个元素都是一条成绩。`RankEntry` 用 Java record 表示一行，保存数据库 ID、姓名、分数和时间。 [RankEntry.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/rank/RankEntry.java)
+- `List<RankEntry>` 是泛型列表，尖括号里的 `RankEntry` 规定每个元素都是一条成绩。`RankEntry` 用 Java record 表示一行，保存数据库 ID、姓名、分数、时间和局编号。 [RankEntry.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/rank/RankEntry.java)
 - `void` 表示方法完成一次操作，没有要回给调用者的值。页面保存或删除后，会再调用 `list()` 获取新的榜单。
 
 ### 3. SQLite 如何保存和查询一条成绩
@@ -93,20 +93,20 @@ public void save(Difficulty difficulty, String roundId, String name, int score, 
 ```java
 public List<RankEntry> list(Difficulty difficulty) {
     List<RankEntry> entries = new ArrayList<>();
-    String[] columns = {"_id", "name", "score", "played_at"};
+    String[] columns = {"_id", "name", "score", "played_at", "round_id"};
     String[] filter = {difficulty.name()};
     try (Cursor cursor = getReadableDatabase().query(TABLE, columns, "difficulty = ?", filter,
             null, null, "score DESC, played_at ASC, _id ASC")) {
         while (cursor.moveToNext()) {
             entries.add(new RankEntry(cursor.getLong(0), cursor.getString(1), cursor.getInt(2),
-                    cursor.getLong(3)));
+                    cursor.getLong(3), cursor.getString(4)));
         }
     }
     return entries;
 }
 ```
 
-1. `String[]` 表示字符串数组。`columns` 指定要读的四列，`filter` 提供 `difficulty = ?` 的参数。例如当前是普通榜，数据库只返回 `NORMAL` 的记录。
+1. `String[]` 表示字符串数组。`columns` 指定要读的五列，`filter` 提供 `difficulty = ?` 的参数。例如当前是普通榜，数据库只返回 `NORMAL` 的记录。
 2. `DESC` 指降序，`ASC` 指升序。排序顺序是高分在前，同分时早提交的记录在前，连时间也相同时则按行 ID 排序。这样两条 70 分的记录每次查询都有稳定顺序。
 3. `Cursor` 是用来逐行读取查询结果的对象。`moveToNext()` 走到下一行并告诉代码是否还有记录。列下标从 0 开始，所以 `getLong(0)` 读出行 ID，`getString(1)` 读出姓名。每读一行就创建一个 `RankEntry` 放进列表。Java 的 `try (...)` 会在退出时自动关闭游标，即使途中发生异常也会尝试关闭。
 
@@ -170,14 +170,18 @@ views.position().setTextColor(context.getColor(isFirst ? R.color.leader : R.colo
 views.name().setText(entry.name());
 views.time().setText(dateFormat.format(new Date(entry.playedAt())));
 views.score().setText(scoreFormat.format(entry.score()));
-views.delete().setContentDescription(context.getString(R.string.delete_rank_accessible,
-        entry.name()));
-views.delete().setOnClickListener(view -> onDelete.accept(entry));
+if (onDelete == null) {
+    views.delete().setVisibility(View.GONE);
+} else {
+    views.delete().setContentDescription(context.getString(R.string.delete_rank_accessible,
+            entry.name()));
+    views.delete().setOnClickListener(view -> onDelete.accept(entry));
+}
 return row;
 ```
 
 1. `position` 是当前结果中的位置，从 0 开始，因此第一名显示为 `position + 1`。它会随查询和排序改变，数据库行 ID 则保持稳定。
-2. 无论这一行是新建还是复用，都重新填姓名、时间、分数和背景。否则一个原来显示第一名的行被滚动复用时，可能仍带着高亮。删除回调也重新绑定到这一行的 `entry`。
+2. 无论这一行是新建还是复用，都重新填姓名、时间、分数和背景。否则一个原来显示第一名的行被滚动复用时，可能仍带着高亮。本地榜的删除回调也重新绑定到这一行的 `entry`。实验五的云榜没有删除操作，复用 Adapter 时会隐藏删除按钮。
 3. 数据查完后，页面把结果交给 `replaceRecords()`。它替换 Adapter 中的列表并调用 `notifyDataSetChanged()`，通知 ListView 重新读取行数和内容。
 
 ### 6. 删除后为何会重新排名

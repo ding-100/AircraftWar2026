@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "AircraftWar2026"
 include(":app")
+
+include(":protocol", ":server")

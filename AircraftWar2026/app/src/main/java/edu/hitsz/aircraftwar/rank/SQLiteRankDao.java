@@ -52,13 +52,13 @@ public final class SQLiteRankDao extends SQLiteOpenHelper implements RankDao {
     @Override
     public List<RankEntry> list(Difficulty difficulty) {
         List<RankEntry> entries = new ArrayList<>();
-        String[] columns = {"_id", "name", "score", "played_at"};
+        String[] columns = {"_id", "name", "score", "played_at", "round_id"};
         String[] filter = {difficulty.name()};
         try (Cursor cursor = getReadableDatabase().query(TABLE, columns, "difficulty = ?", filter,
                 null, null, "score DESC, played_at ASC, _id ASC")) {
             while (cursor.moveToNext()) {
                 entries.add(new RankEntry(cursor.getLong(0), cursor.getString(1), cursor.getInt(2),
-                        cursor.getLong(3)));
+                        cursor.getLong(3), cursor.getString(4)));
             }
         }
         return entries;
