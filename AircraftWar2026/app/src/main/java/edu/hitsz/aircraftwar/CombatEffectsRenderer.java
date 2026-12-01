@@ -72,14 +72,10 @@ final class CombatEffectsRenderer {
         float strength = enemy.isFrozen() ? 1f : 0.55f;
         float shimmer = (float) (0.5 + 0.5 * Math.cos(frame * Math.PI / 32));
 
-        light.setStyle(Paint.Style.FILL);
-        light.setColor(ICE_BLUE);
-        light.setAlpha(Math.round(62f * strength));
-        canvas.drawOval(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, light);
         light.setStyle(Paint.Style.STROKE);
-        light.setStrokeWidth(2.5f);
+        light.setStrokeWidth(1.6f);
         light.setColor(ICE_WHITE);
-        light.setAlpha(Math.round((118f + 47f * shimmer) * strength));
+        light.setAlpha(Math.round((78f + 45f * shimmer) * strength));
         canvas.drawOval(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, light);
 
         light.setStyle(Paint.Style.FILL);

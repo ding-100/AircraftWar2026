@@ -4,7 +4,7 @@
 
 替换英雄机与敌机的子弹贴图，以及回血、火力、超级火力、冻结和炸弹五种道具贴图。命中后仍存活的敌机会迸出火花，被击毁的敌机会播放火球爆炸。拾取炸弹时，从拾取位置画出扩散的冲击波，并在被炸毁的敌机处播放爆炸。
 
-拾取冻结道具后，停住的敌机周围会出现蓝色冰霜光环和冰晶。减速的敌机显示较淡的版本，光环和冰晶会跟着它移动。
+拾取冻结道具后，停住的敌机会换成带蓝色冰层和亮边的冻结贴图。减速的敌机保留机身主色，机翼和引擎边缘有薄霜。两种状态还会显示跟随机身的冰晶与光环。
 
 英雄弹使用蓝白长弹，敌机弹使用橙红短弹。五种道具分别用十字、箭头、闪电、雪花和引信表达用途。
 
@@ -13,6 +13,7 @@
 - **透明贴图**。PNG 可以用 Alpha 通道记录每个像素的透明程度。游戏把贴图叠在滚动背景上时，透明部分会露出底下的画面。
 - **逻辑坐标与贴图像素**。贴图文件的大小决定图片包含多少细节。`Sprite` 的宽高用游戏场地的坐标表示，碰撞判断依据这个尺寸。例如英雄弹的新 PNG 是 40 × 100 像素，游戏里仍以 10 × 25 的逻辑宽高检测碰撞。
 - **特效通知和动画**。规则代码只记录某帧发生了什么，以及它的位置。画面代码负责决定如何显示、持续多久。一次击毁只产生一次通知，动画会用多帧绘制同一效果。
+- **预渲染材质**。Shader 通常在绘图时计算表面的颜色和高光。这里把类似 Unity 冰材质的冰裂纹、亮边和薄霜预先做进透明 PNG。Android 每帧选择对应的图片来显示。
 
 ## 实现概览
 
@@ -20,17 +21,16 @@
 
 拾取炸弹时走同一个流程。规则先产生冲击波通知，再逐架调用原有炸弹规则。阵亡、只是受伤和免疫三种结果各自对应不同的画面反馈。
 
-冻结道具仍然逐架调用 `onFreeze()`。绘制每架敌机时，`GameRenderer` 读取这一帧的冷冻状态，再决定是否画冰霜。这样敌机解冻或被击毁时，画面会跟着更新。
+冻结道具仍然逐架调用 `onFreeze()`。绘制每架敌机时，`GameImages` 读取这一帧的冷冻状态并选出贴图。`GameRenderer` 用同一组机身坐标画图，并在冷冻状态下叠上光环和冰晶。这样敌机解冻或被击毁时，画面会跟着更新。
 
 ## 关键代码
 
 ### 1. 怎样替换高清图并控制实际显示尺寸
 
-下面是 `GameRenderer.drawSprite()`。传入画布、图片类型、对象中心坐标和显示倍率，方法用矩形指定画到哪里。 [GameRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameRenderer.java)
+`GameRenderer.drawSprite()` 先从 `images.get(sprite)` 拿到图片，再交给下面的 `drawBitmap()`。传入画布、图片、逻辑尺寸、对象中心坐标和显示倍率，方法用矩形指定画到哪里。 [GameRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameRenderer.java)
 
 ```java
-private void drawSprite(Canvas canvas, Sprite sprite, int x, int y, float scale) {
-    Bitmap bitmap = images.get(sprite);
+private void drawBitmap(Canvas canvas, Bitmap bitmap, Sprite sprite, int x, int y, float scale) {
     float halfWidth = sprite.width * scale / 2f;
     float halfHeight = sprite.height * scale / 2f;
     spriteBounds.set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
@@ -110,32 +110,37 @@ while (iterator.hasNext()) {
 
 `AbstractFlyingObject` 用 `speedDivisor` 计算每次移动的距离。平时用原速度除以 `1`，减速后除以 `2`，完全冻结时则除以一个很大的整数，结果为 `0`。`hasColdEffect()` 检查除数是否大于 `1`，`isFrozen()` 进一步判断敌机是否完全停住。 [AbstractFlyingObject.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/AbstractFlyingObject.java)
 
-`GameRenderer.drawEnemies()` 每帧先画敌机，再读取它的状态。泛型参数 `? extends AbstractFlyingObject` 表示列表可以装 `AbstractFlyingObject` 的任意子类型，因此循环里能直接读取每架敌机共有的坐标和冷冻状态。 [GameRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameRenderer.java)
+`GameImages` 在创建关卡画面时，按 `Sprite` 把十张贴图载入两张 `EnumMap`。`EnumMap<Sprite, Bitmap>` 表示用枚举里的机型做键，用已经解码的图片做值。绘制时，`GameRenderer.drawEnemies()` 为正在画的敌机调用 `getEnemy()`。 [GameImages.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameImages.java)
 
 ```java
-private void drawEnemies(Canvas canvas, List<? extends AbstractFlyingObject> enemies, int frame) {
-    for (AbstractFlyingObject enemy : enemies) {
-        drawSprite(canvas, enemy.getSprite(), enemy.getLocationX(), enemy.getLocationY(), 1f);
-        if (enemy.hasColdEffect()) {
-            effects.drawFrost(canvas, enemy, frame);
-        }
+Bitmap getEnemy(AbstractFlyingObject enemy) {
+    Sprite sprite = enemy.getSprite();
+    if (!enemy.hasColdEffect()) {
+        return get(sprite);
     }
+    return enemy.isFrozen() ? frozenEnemies.get(sprite) : slowedEnemies.get(sprite);
 }
 ```
 
-例如精英敌机冻结 4 秒。每 40 毫秒更新一次，一共是 100 次更新。第 100 次更新把速度除数恢复为 `1`，`hasColdEffect()` 从这一帧开始返回 `false`，冰霜随即消失。普通敌机的冻结没有倒计时，所以冰霜保留到这架敌机离场。只减速的敌机用较淡的光环，首领免疫冻结，光环条件始终为 `false`。 [EliteEnemy.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/aircraft/EliteEnemy.java)
+- `enemy.hasColdEffect()` 返回 `false` 时直接取得常态图。最后一行的 `条件 ? A : B` 会在条件成立时返回 `A`，其他情况返回 `B`。例如被减速的 `ELITE_PRO` 会从 `slowedEnemies` 中取 `elite_pro_slowed.png`，继续按原来的机身宽高与当前坐标绘制。
+- 精英敌机被冻结后会画 `elite_frozen.png`。每 40 毫秒更新一次，4 秒一共是 100 次更新。第 100 次更新把速度除数恢复为 `1`，这一帧重新画 `elite.png`。普通敌机的冻结没有倒计时，所以冰霜保留到它离场。首领有两张素材，现有规则让它免疫冻结，道具触发后仍显示常态图。 [EliteEnemy.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/aircraft/EliteEnemy.java)
 
-`CombatEffectsRenderer.drawFrost()` 每帧读取当前的机身坐标，以它为中心绘制半透明椭圆。`Path` 记录冰晶的顶点，`Canvas.drawPath()` 把这些顶点围成的形状涂出来。冰晶的位置由机身中心与宽高计算，所以敌机移动时冰晶也会移动。画完敌机后，爆炸等短动画仍然按上一节的方式播放。 [CombatEffectsRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/CombatEffectsRenderer.java)
+`CombatEffectsRenderer.drawFrost()` 每帧读取当前的机身坐标，以它为中心绘制一圈细光环。`Path` 记录冰晶的顶点，`Canvas.drawPath()` 把这些顶点围成的形状涂出来。冰晶的位置由机身中心与宽高计算，所以敌机移动时冰晶也会移动。画完敌机后，爆炸等短动画仍然按上一节的方式播放。 [CombatEffectsRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/CombatEffectsRenderer.java)
 
 ## 素材与生成提示词
 
-最终的 8 个透明 PNG 均放在 [drawable-nodpi](../../AircraftWar2026/app/src/main/res/drawable-nodpi)。生成使用内置 ImageGen，传入透明背景选项。工具自动选择后端模型。生成结果裁切和缩放后保留 Alpha，再用于 Android 绘制。
+透明 PNG 均放在 [drawable-nodpi](../../AircraftWar2026/app/src/main/res/drawable-nodpi)。生成使用内置 ImageGen，传入透明背景选项。工具自动选择后端模型。生成结果裁切和缩放后保留 Alpha，再用于 Android 绘制。
 
 | 用途 | 文件 |
 | --- | --- |
 | 英雄弹、敌机弹 | `bullet_hero.png`、`bullet_enemy.png` |
 | 回血、火力、超级火力、冻结、炸弹 | `prop_blood.png`、`prop_bullet.png`、`prop_bullet_plus.png`、`prop_freeze.png`、`prop_bomb.png` |
 | 爆炸火球 | `fx_explosion.png` |
+| 普通敌机 | `mob_frozen.png`、`mob_slowed.png` |
+| 精英敌机 | `elite_frozen.png`、`elite_slowed.png` |
+| 精英 Pro | `elite_pro_frozen.png`、`elite_pro_slowed.png` |
+| 精英 Plus | `elite_plus_frozen.png`、`elite_plus_slowed.png` |
+| 首领 | `boss_frozen.png`、`boss_slowed.png` |
 
 两种子弹和五种道具使用下面的公共提示。生成每张图时，将对应的主题句接到公共提示后面。
 
@@ -159,20 +164,40 @@ Use case: stylized-concept. Asset type: a single isolated transparent PNG sprite
 Use case: stylized-concept. Asset type: a single isolated transparent PNG VFX sprite for a top-down mobile arcade aircraft game. Precisely centered compact radial fireball explosion from a destroyed fictional aircraft, hot pale gold center, sculpted saturated amber flame lobes, a few tiny red-orange embers, short wisps of translucent charcoal smoke at the edge. Orthographic top-down impact, bright center high contrast, eye-catching at small size. No aircraft or other objects, no ground light, no background, no tile, no watermark, no text. Leave generous transparent margin to crop.
 ```
 
+敌机贴图使用原机型的 PNG 作为参考。每张图的提示由下面的公共段、对应机型的描述和对应状态的描述拼成。裁切时以原机型的可见范围对齐，按两倍逻辑尺寸保存透明 PNG，游戏里仍按原逻辑尺寸画。
+
+```text
+Use case: identity-preserve. Asset type: transparent top-down 2D enemy aircraft sprite for a mobile arcade game. Image 1 is the edit target and identity reference. Re-render only the material of the exact single aircraft from Image 1 as a Unity stylized ice shader render baked into a sprite. Match original turned-down screen orientation, flat overhead view, outer silhouette, aspect ratio, pose, wing placement, proportions, insignia and all engine locations precisely. Match its center. The sprite will switch in place during battle. Aircraft should fill 76% width of frame, with safe margin on all sides. Keep all existing visual elements inside canvas. True transparent alpha background. No backdrop, ground, detached particles, cast shadow, text, labels, or extra objects.
+```
+
+| 原图 | 机型描述 |
+| --- | --- |
+| `mob.png` | Opponent is the compact gold swept-triangle fighter, nose downward. |
+| `elite.png` | Opponent is the broad red fighter, white X decals, twin wing engines, narrow fuselage, nose downward. |
+| `elite_pro.png` | Opponent is the silver, blue and black bat-winged fighter with a long pointed cyan nose directed downward. |
+| `elite_plus.png` | Opponent is the mostly olive and yellow rectangular-winged fighter with circular central medallion, nose downward. |
+| `boss.png` | Opponent is the very broad blue and teal boss aircraft, rounded wingtips with gold X decals and gold center stripe, nose downward. |
+
+| 状态 | 状态描述 |
+| --- | --- |
+| 冻结 | Full freeze material: vivid deep cobalt underpaint showing through solid faceted cyan surface ice, electric cyan Fresnel edge, glossy white glints and bold readable angular ice veins on the wings. Bright icy rim along the original outline, small ice facets tightly contained on the craft. High contrast so this reads at 75 pixels wide. The craft is unmistakably encased in blue-white ice. |
+| 减速 | Partial chill material: keep the aircraft's original hull colors, including its main wing colors and markings. Add uneven powdery blue-white frost only to the outer quarter of the wings, engine rims, and a few cold glints. Clear original dark/colored center and a narrow pale cyan rim distinguish this slowed state from a fully frozen aircraft at 75 pixels wide. Keep markings and central original material clearly visible. |
+
 ## 运行与验证
 
 1. 用 Android Studio 打开 `AircraftWar2026`，在顶部选择 `app` 和 API 36 模拟器，点击绿色运行按钮。在主菜单点一个单机难度进入游戏。
 2. 观察飞行中的蓝白英雄弹和橙红敌机弹。瞄准精英敌机，观察非致命命中时的火花，以及最后一枪击毁时原位置的火球和扩散圆环。普通敌机被一枪击毁时直接播放爆炸。
 3. 让另一架敌机留在场上，再接住红色炸弹道具。冲击波会从拾取点扩散，敌弹消失，被炸毁的敌机各自爆炸。若场上没有敌机，只会看到拾取产生的冲击波。若敌机受伤后存活，可以看到该机的命中火花并继续攻击它。
-4. 接住带雪花图标的冻结道具。观察停住的敌机身边出现冰晶。让一架精英敌机存活到冻结结束，确认它恢复移动时光环消失。若敌机只被减速，冰晶会随它移动。普通敌机的冰霜会持续到它被击毁，首领不会显示冰霜。
+4. 接住带雪花图标的冻结道具。停住的敌机会换成蓝色冰封贴图，仍移动的减速敌机会换成保留原机身颜色的薄霜贴图。让一架精英敌机存活到冻结结束，确认它恢复移动时也换回原来的贴图。普通敌机的冰霜会持续到它被击毁，首领继续显示常态图。
 
 在 Android 工程目录可以构建并运行单元测试与静态检查。`lintDebug` 会检查调试版本中的常见 Android 代码和资源问题。
 
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :server:test
+./gradlew :app:connectedDebugAndroidTest
 ```
 
-已通过上述 Gradle 检查。Android 的 14 项规则测试覆盖了命中、炸弹、单帧通知，以及冻结道具的拾取、限时解冻、普通敌机持续冻结、减速和首领免疫。在 API 36 模拟器中用确定性的战斗帧检查了子弹、炸弹掉落图标、命中火花、爆炸和冲击波。随后在同一模拟器比较了精英敌机冻结和解冻后的两帧，验证冰霜随状态消失，3 项 SQLite 回归测试也通过。
+已通过上述 Gradle 检查。Android 的 14 项规则测试覆盖了命中、炸弹、单帧通知，以及冻结道具的拾取、限时解冻、普通敌机持续冻结、减速和首领免疫。API 36 的贴图测试为五种机型逐一模拟完全冻结、减速和恢复，检查每种状态读取的资源，3 项 SQLite 回归测试也通过。在模拟器战斗帧中另外查看了拾取道具后完全冻结的精英敌机、减速的精英 Pro，以及恢复原贴图的精英敌机。 [GameImagesColdStateTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/GameImagesColdStateTest.java)
 
 ## 实现中遇到的问题
 

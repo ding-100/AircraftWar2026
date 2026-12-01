@@ -58,6 +58,7 @@ GameImages(Resources resources, Difficulty difficulty) {
     for (Sprite sprite : Sprite.values()) {
         sprites.put(sprite, BitmapFactory.decodeResource(resources, drawableId(sprite)));
     }
+    // …省略实验六的敌机冰冻和减速贴图加载。
 }
 ```
 

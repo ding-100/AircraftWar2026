@@ -68,7 +68,8 @@ final class GameRenderer {
 
     private void drawEnemies(Canvas canvas, List<? extends AbstractFlyingObject> enemies, int frame) {
         for (AbstractFlyingObject enemy : enemies) {
-            drawSprite(canvas, enemy.getSprite(), enemy.getLocationX(), enemy.getLocationY(), 1f);
+            drawBitmap(canvas, images.getEnemy(enemy), enemy.getSprite(), enemy.getLocationX(),
+                    enemy.getLocationY(), 1f);
             if (enemy.hasColdEffect()) {
                 effects.drawFrost(canvas, enemy, frame);
             }
@@ -97,7 +98,10 @@ final class GameRenderer {
     }
 
     private void drawSprite(Canvas canvas, Sprite sprite, int x, int y, float scale) {
-        Bitmap bitmap = images.get(sprite);
+        drawBitmap(canvas, images.get(sprite), sprite, x, y, scale);
+    }
+
+    private void drawBitmap(Canvas canvas, Bitmap bitmap, Sprite sprite, int x, int y, float scale) {
         float halfWidth = sprite.width * scale / 2f;
         float halfHeight = sprite.height * scale / 2f;
         spriteBounds.set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
