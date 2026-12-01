@@ -7,6 +7,7 @@ public abstract class AbstractFlyingObject {
     public static final int FIELD_WIDTH = 512;
     public static final int FIELD_HEIGHT = 768;
     public static final int STEP_MILLIS = 40;
+    private static final int FREEZE_DIVISOR = Integer.MAX_VALUE;
 
     protected int locationX;
     protected int locationY;
@@ -48,7 +49,20 @@ public abstract class AbstractFlyingObject {
     }
 
     protected void freeze(int durationMillis) {
-        slow(Integer.MAX_VALUE, durationMillis);
+        slow(FREEZE_DIVISOR, durationMillis);
+    }
+
+    protected void freezePermanently() {
+        speedDivisor = FREEZE_DIVISOR;
+        slowTicks = 0; // No countdown to restore the original speed.
+    }
+
+    public boolean hasColdEffect() {
+        return speedDivisor > 1;
+    }
+
+    public boolean isFrozen() {
+        return speedDivisor == FREEZE_DIVISOR;
     }
 
     public int getLocationX() {

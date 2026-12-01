@@ -1,5 +1,7 @@
 package edu.hitsz.aircraftwar.game;
 
+import edu.hitsz.aircraftwar.game.aircraft.BossEnemy;
+import edu.hitsz.aircraftwar.game.aircraft.EnemyPro;
 import edu.hitsz.aircraftwar.game.aircraft.MobEnemy;
 import edu.hitsz.aircraftwar.game.bullet.HeroBullet;
 
@@ -56,7 +58,7 @@ public final class GameSessionTest {
 
     @Test
     public void bombEmitsWaveAndExplosionOnlyForDestroyedEnemies() {
-        GameSession session = collectFirstBomb(1);
+        GameSession session = collectFirstSupply(1, 4, Sprite.BOMB, GameEvent.BOMB_EXPLODED);
 
         assertEquals(List.of(CombatEffect.Kind.BOMB_WAVE, CombatEffect.Kind.EXPLOSION),
                 effectKinds(session));
@@ -67,12 +69,65 @@ public final class GameSessionTest {
 
     @Test
     public void bombDamageToSurvivingEnemyOnlyEmitsHitEffect() {
-        GameSession session = collectFirstBomb(3);
+        GameSession session = collectFirstSupply(3, 4, Sprite.BOMB, GameEvent.BOMB_EXPLODED);
 
         assertEquals(List.of(CombatEffect.Kind.BOMB_WAVE, CombatEffect.Kind.HIT),
                 effectKinds(session));
         assertEquals(20, session.getScore());
         assertEquals(1, session.getEnemies().size());
+    }
+
+    @Test
+    public void freezePickupMarksAnEliteUntilItsOriginalTimerEnds() {
+        GameSession session = collectFirstSupply(1, 3, Sprite.FREEZE, GameEvent.SUPPLY_COLLECTED);
+        AbstractFlyingObject elite = session.getEnemies().get(0);
+
+        assertTrue(elite.hasColdEffect());
+        assertTrue(elite.isFrozen());
+        assertEquals(0, elite.getSpeedY());
+        for (int tick = 0; tick < 99; tick++) {
+            elite.forward();
+        }
+        assertTrue(elite.isFrozen());
+
+        elite.forward();
+
+        assertFalse(elite.hasColdEffect());
+        assertFalse(elite.isFrozen());
+        assertEquals(8, elite.getSpeedY());
+    }
+
+    @Test
+    public void frozenMobKeepsTheEffectWithoutATimer() {
+        MobEnemy mob = new MobEnemy(256, 100, 6, 30);
+        mob.onFreeze();
+        for (int tick = 0; tick < 150; tick++) {
+            mob.forward();
+        }
+
+        assertTrue(mob.hasColdEffect());
+        assertTrue(mob.isFrozen());
+        assertEquals(100, mob.getLocationY());
+    }
+
+    @Test
+    public void slowedEnemyHasColdEffectAndKeepsMoving() {
+        EnemyPro enemy = new EnemyPro(256, 100, 2, 10, 60);
+        enemy.onFreeze();
+        enemy.forward();
+
+        assertTrue(enemy.hasColdEffect());
+        assertFalse(enemy.isFrozen());
+        assertEquals(105, enemy.getLocationY());
+    }
+
+    @Test
+    public void bossRemainsImmuneToColdEffects() {
+        BossEnemy boss = new BossEnemy(256, 100, 5, 300);
+        boss.onFreeze();
+
+        assertFalse(boss.hasColdEffect());
+        assertEquals(5, boss.getSpeedX());
     }
 
     @Test
@@ -143,8 +198,9 @@ public final class GameSessionTest {
         assertEquals(1, bossArrivals);
     }
 
-    private GameSession collectFirstBomb(int followingEnemyKind) {
-        GameSession session = centeredEnemies(1, followingEnemyKind);
+    private GameSession collectFirstSupply(int followingEnemyKind, int supplyKind,
+                                           Sprite expectedSprite, GameEvent expectedEvent) {
+        GameSession session = centeredEnemies(1, followingEnemyKind, supplyKind);
         for (int tick = 0; tick < 150; tick++) {
             if (!session.getSupplies().isEmpty() && !session.getEnemies().isEmpty()) {
                 break;
@@ -154,10 +210,10 @@ public final class GameSessionTest {
         assertEquals(1, session.getSupplies().size());
         assertEquals(1, session.getEnemies().size());
 
-        AbstractFlyingObject bomb = session.getSupplies().get(0);
-        assertEquals(Sprite.BOMB, bomb.getSprite());
-        session.moveHero(bomb.getLocationX(), bomb.getLocationY());
-        assertTrue(session.update().contains(GameEvent.BOMB_EXPLODED));
+        AbstractFlyingObject supply = session.getSupplies().get(0);
+        assertEquals(expectedSprite, supply.getSprite());
+        session.moveHero(supply.getLocationX(), supply.getLocationY());
+        assertTrue(session.update().contains(expectedEvent));
         return session;
     }
 
@@ -166,6 +222,10 @@ public final class GameSessionTest {
     }
 
     private GameSession centeredEnemies(int firstKind, int followingKind) {
+        return centeredEnemies(firstKind, followingKind, 4);
+    }
+
+    private GameSession centeredEnemies(int firstKind, int followingKind, int supplyKind) {
         return new GameSession(Difficulty.EASY, new Random() {
             private boolean spawnedFirst;
 
@@ -178,7 +238,7 @@ public final class GameSessionTest {
                 }
                 return switch (bound) {
                     case 39 -> 0;
-                    case 5 -> 4;
+                    case 5 -> supplyKind;
                     default -> bound / 2;
                 };
             }

@@ -19,6 +19,6 @@ public final class MobEnemy extends AbstractEnemy {
 
     @Override
     public void onFreeze() {
-        speedY = 0;
+        freezePermanently();
     }
 }

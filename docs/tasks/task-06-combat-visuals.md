@@ -4,6 +4,8 @@
 
 替换英雄机与敌机的子弹贴图，以及回血、火力、超级火力、冻结和炸弹五种道具贴图。命中后仍存活的敌机会迸出火花，被击毁的敌机会播放火球爆炸。拾取炸弹时，从拾取位置画出扩散的冲击波，并在被炸毁的敌机处播放爆炸。
 
+拾取冻结道具后，停住的敌机周围会出现蓝色冰霜光环和冰晶。减速的敌机显示较淡的版本，光环和冰晶会跟着它移动。
+
 英雄弹使用蓝白长弹，敌机弹使用橙红短弹。五种道具分别用十字、箭头、闪电、雪花和引信表达用途。
 
 ## 关键概念
@@ -17,6 +19,8 @@
 英雄弹击中敌机后，`GameSession` 先按已有规则扣血。如果敌机被击毁，记录敌机中心的位置并发出爆炸通知。如果敌机存活，记录子弹位置并发出命中通知。`GameRenderer` 画完飞机和子弹后，把通知交给 `CombatEffectsRenderer`。渲染器根据动画所处帧数调整大小与透明度，把效果叠加在战斗画面上。
 
 拾取炸弹时走同一个流程。规则先产生冲击波通知，再逐架调用原有炸弹规则。阵亡、只是受伤和免疫三种结果各自对应不同的画面反馈。
+
+冻结道具仍然逐架调用 `onFreeze()`。绘制每架敌机时，`GameRenderer` 读取这一帧的冷冻状态，再决定是否画冰霜。这样敌机解冻或被击毁时，画面会跟着更新。
 
 ## 关键代码
 
@@ -102,6 +106,27 @@ while (iterator.hasNext()) {
 - `(float)` 把年龄转成小数计算。爆炸共 12 帧，已经画过 3 帧时进度为 0.25，渲染器据此让火球变大、变淡。命中、爆炸和冲击波分别使用 5、12 和 14 帧，每步约 40 毫秒。
 - `Iterator<Animation>` 是遍历动画列表的对象。每画完一帧用 `++animation.age` 更新动画年龄。到达总帧数后，用迭代器的 `remove()` 移除这一条，可以在遍历时安全地清理已完成的动画。
 
+### 5. 冰霜怎样跟着敌机并在解冻时消失
+
+`AbstractFlyingObject` 用 `speedDivisor` 计算每次移动的距离。平时用原速度除以 `1`，减速后除以 `2`，完全冻结时则除以一个很大的整数，结果为 `0`。`hasColdEffect()` 检查除数是否大于 `1`，`isFrozen()` 进一步判断敌机是否完全停住。 [AbstractFlyingObject.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/AbstractFlyingObject.java)
+
+`GameRenderer.drawEnemies()` 每帧先画敌机，再读取它的状态。泛型参数 `? extends AbstractFlyingObject` 表示列表可以装 `AbstractFlyingObject` 的任意子类型，因此循环里能直接读取每架敌机共有的坐标和冷冻状态。 [GameRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameRenderer.java)
+
+```java
+private void drawEnemies(Canvas canvas, List<? extends AbstractFlyingObject> enemies, int frame) {
+    for (AbstractFlyingObject enemy : enemies) {
+        drawSprite(canvas, enemy.getSprite(), enemy.getLocationX(), enemy.getLocationY(), 1f);
+        if (enemy.hasColdEffect()) {
+            effects.drawFrost(canvas, enemy, frame);
+        }
+    }
+}
+```
+
+例如精英敌机冻结 4 秒。每 40 毫秒更新一次，一共是 100 次更新。第 100 次更新把速度除数恢复为 `1`，`hasColdEffect()` 从这一帧开始返回 `false`，冰霜随即消失。普通敌机的冻结没有倒计时，所以冰霜保留到这架敌机离场。只减速的敌机用较淡的光环，首领免疫冻结，光环条件始终为 `false`。 [EliteEnemy.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/aircraft/EliteEnemy.java)
+
+`CombatEffectsRenderer.drawFrost()` 每帧读取当前的机身坐标，以它为中心绘制半透明椭圆。`Path` 记录冰晶的顶点，`Canvas.drawPath()` 把这些顶点围成的形状涂出来。冰晶的位置由机身中心与宽高计算，所以敌机移动时冰晶也会移动。画完敌机后，爆炸等短动画仍然按上一节的方式播放。 [CombatEffectsRenderer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/CombatEffectsRenderer.java)
+
 ## 素材与生成提示词
 
 最终的 8 个透明 PNG 均放在 [drawable-nodpi](../../AircraftWar2026/app/src/main/res/drawable-nodpi)。生成使用内置 ImageGen，传入透明背景选项。工具自动选择后端模型。生成结果裁切和缩放后保留 Alpha，再用于 Android 绘制。
@@ -139,6 +164,7 @@ Use case: stylized-concept. Asset type: a single isolated transparent PNG VFX sp
 1. 用 Android Studio 打开 `AircraftWar2026`，在顶部选择 `app` 和 API 36 模拟器，点击绿色运行按钮。在主菜单点一个单机难度进入游戏。
 2. 观察飞行中的蓝白英雄弹和橙红敌机弹。瞄准精英敌机，观察非致命命中时的火花，以及最后一枪击毁时原位置的火球和扩散圆环。普通敌机被一枪击毁时直接播放爆炸。
 3. 让另一架敌机留在场上，再接住红色炸弹道具。冲击波会从拾取点扩散，敌弹消失，被炸毁的敌机各自爆炸。若场上没有敌机，只会看到拾取产生的冲击波。若敌机受伤后存活，可以看到该机的命中火花并继续攻击它。
+4. 接住带雪花图标的冻结道具。观察停住的敌机身边出现冰晶。让一架精英敌机存活到冻结结束，确认它恢复移动时光环消失。若敌机只被减速，冰晶会随它移动。普通敌机的冰霜会持续到它被击毁，首领不会显示冰霜。
 
 在 Android 工程目录可以构建并运行单元测试与静态检查。`lintDebug` 会检查调试版本中的常见 Android 代码和资源问题。
 
@@ -146,7 +172,7 @@ Use case: stylized-concept. Asset type: a single isolated transparent PNG VFX sp
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :server:test
 ```
 
-已通过上述 Gradle 检查。Android 的 10 项规则测试覆盖了非致命与致命命中的区别、炸弹对存活和被摧毁敌机的反馈，以及通知只保留一帧。在 API 36 模拟器中从主菜单进入了单局，并用确定性的战斗帧检查了新子弹、炸弹掉落图标、命中火花、爆炸和冲击波。同一模拟器上的 `:app:connectedDebugAndroidTest` 也通过了 3 项 SQLite 回归测试。
+已通过上述 Gradle 检查。Android 的 14 项规则测试覆盖了命中、炸弹、单帧通知，以及冻结道具的拾取、限时解冻、普通敌机持续冻结、减速和首领免疫。在 API 36 模拟器中用确定性的战斗帧检查了子弹、炸弹掉落图标、命中火花、爆炸和冲击波。随后在同一模拟器比较了精英敌机冻结和解冻后的两帧，验证冰霜随状态消失，3 项 SQLite 回归测试也通过。
 
 ## 实现中遇到的问题
 
@@ -157,3 +183,4 @@ Use case: stylized-concept. Asset type: a single isolated transparent PNG VFX sp
 - 替换透明 PNG 后，可以单独调整画面上的尺寸。碰撞判定仍使用游戏场地中的逻辑宽高。
 - 游戏规则在命中或拾取时记录当时的位置，渲染器用多帧把这个位置上的效果画出来。
 - 炸弹是否击毁每一架敌机仍由敌机自己的 `onBomb()` 规则决定。动画根据实际结果播放。
+- 冰霜从敌机的当前状态绘制，持续时间由原本的冻结规则决定。

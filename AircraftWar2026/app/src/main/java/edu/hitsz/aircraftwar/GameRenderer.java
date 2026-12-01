@@ -46,8 +46,11 @@ final class GameRenderer {
         canvas.drawBitmap(images.background, 0, offset, bitmapPaint);
         canvas.drawBitmap(images.background, 0, offset - FIELD_HEIGHT, bitmapPaint);
 
-        drawObjects(canvas, session.getSupplies(), SUPPLY_SCALE);
-        drawObjects(canvas, session.getEnemies(), 1f);
+        for (AbstractFlyingObject supply : session.getSupplies()) {
+            drawSprite(canvas, supply.getSprite(), supply.getLocationX(), supply.getLocationY(),
+                    SUPPLY_SCALE);
+        }
+        drawEnemies(canvas, session.getEnemies(), offset);
         drawProjectiles(canvas, session.getHeroBullets());
         drawProjectiles(canvas, session.getEnemyBullets());
         AbstractFlyingObject hero = session.getHero();
@@ -63,9 +66,12 @@ final class GameRenderer {
         return effects.hasActiveEffects();
     }
 
-    private void drawObjects(Canvas canvas, List<? extends AbstractFlyingObject> objects, float scale) {
-        for (AbstractFlyingObject object : objects) {
-            drawSprite(canvas, object.getSprite(), object.getLocationX(), object.getLocationY(), scale);
+    private void drawEnemies(Canvas canvas, List<? extends AbstractFlyingObject> enemies, int frame) {
+        for (AbstractFlyingObject enemy : enemies) {
+            drawSprite(canvas, enemy.getSprite(), enemy.getLocationX(), enemy.getLocationY(), 1f);
+            if (enemy.hasColdEffect()) {
+                effects.drawFrost(canvas, enemy, frame);
+            }
         }
     }
 

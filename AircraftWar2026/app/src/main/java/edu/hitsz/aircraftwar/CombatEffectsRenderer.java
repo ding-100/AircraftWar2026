@@ -4,8 +4,10 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 
+import edu.hitsz.aircraftwar.game.AbstractFlyingObject;
 import edu.hitsz.aircraftwar.game.CombatEffect;
 
 import java.util.ArrayList;
@@ -19,6 +21,8 @@ final class CombatEffectsRenderer {
     private static final int GOLD = Color.rgb(255, 183, 70);
     private static final int IVORY = Color.rgb(255, 239, 192);
     private static final int AMBER = Color.rgb(255, 120, 38);
+    private static final int ICE_BLUE = Color.rgb(45, 166, 230);
+    private static final int ICE_WHITE = Color.rgb(212, 250, 255);
     private static final int HIT_FRAMES = 5;
     private static final int EXPLOSION_FRAMES = 12;
     private static final int WAVE_FRAMES = 14;
@@ -28,6 +32,7 @@ final class CombatEffectsRenderer {
     private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint spritePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF explosionBounds = new RectF();
+    private final Path iceCrystal = new Path();
 
     CombatEffectsRenderer(Bitmap explosion) {
         this.explosion = explosion;
@@ -57,6 +62,46 @@ final class CombatEffectsRenderer {
 
     boolean hasActiveEffects() {
         return !animations.isEmpty();
+    }
+
+    void drawFrost(Canvas canvas, AbstractFlyingObject enemy, int frame) {
+        float x = enemy.getLocationX();
+        float y = enemy.getLocationY();
+        float halfWidth = enemy.getSprite().width * 0.55f;
+        float halfHeight = enemy.getSprite().height * 0.53f;
+        float strength = enemy.isFrozen() ? 1f : 0.55f;
+        float shimmer = (float) (0.5 + 0.5 * Math.cos(frame * Math.PI / 32));
+
+        light.setStyle(Paint.Style.FILL);
+        light.setColor(ICE_BLUE);
+        light.setAlpha(Math.round(62f * strength));
+        canvas.drawOval(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, light);
+        light.setStyle(Paint.Style.STROKE);
+        light.setStrokeWidth(2.5f);
+        light.setColor(ICE_WHITE);
+        light.setAlpha(Math.round((118f + 47f * shimmer) * strength));
+        canvas.drawOval(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight, light);
+
+        light.setStyle(Paint.Style.FILL);
+        drawIceCrystal(canvas, x - halfWidth * 0.84f, y - halfHeight * 0.56f, 10f, strength);
+        drawIceCrystal(canvas, x + halfWidth * 0.85f, y - halfHeight * 0.52f, 8f, strength);
+        drawIceCrystal(canvas, x + halfWidth * 0.61f, y + halfHeight * 0.82f, 7f, strength);
+    }
+
+    private void drawIceCrystal(Canvas canvas, float x, float y, float size, float strength) {
+        iceCrystal.rewind();
+        iceCrystal.moveTo(x, y - size);
+        iceCrystal.lineTo(x + size * 0.55f, y - size * 0.15f);
+        iceCrystal.lineTo(x, y + size);
+        iceCrystal.lineTo(x - size * 0.55f, y);
+        iceCrystal.close();
+        light.setColor(ICE_WHITE);
+        light.setAlpha(Math.round(235f * strength));
+        canvas.drawPath(iceCrystal, light);
+        light.setColor(ICE_BLUE);
+        light.setAlpha(Math.round(220f * strength));
+        light.setStrokeWidth(1.2f);
+        canvas.drawLine(x, y - size * 0.68f, x, y + size * 0.7f, light);
     }
 
     private void drawHit(Canvas canvas, CombatEffect effect, float progress) {
