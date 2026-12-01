@@ -54,6 +54,7 @@ GameImages(Resources resources, Difficulty difficulty) {
         case HARD -> R.drawable.background_hard;
     };
     background = BitmapFactory.decodeResource(resources, backgroundId);
+    explosion = BitmapFactory.decodeResource(resources, R.drawable.fx_explosion);
     for (Sprite sprite : Sprite.values()) {
         sprites.put(sprite, BitmapFactory.decodeResource(resources, drawableId(sprite)));
     }
@@ -144,8 +145,11 @@ private void resolveHeroBullets(EnumSet<GameEvent> events) {
                 enemy.decreaseHp(bullet.getPower());
                 events.add(GameEvent.BULLET_HIT);
                 if (enemy.notValid()) {
+                    emitEffect(CombatEffect.Kind.EXPLOSION, enemy);
                     score += enemy.getPoints();
                     dropSupplies(enemy);
+                } else {
+                    emitEffect(CombatEffect.Kind.HIT, bullet);
                 }
                 break;
             }
@@ -155,7 +159,7 @@ private void resolveHeroBullets(EnumSet<GameEvent> events) {
 ```
 
 1. 外层循环逐颗检查英雄机子弹。`continue` 表示跳到下一颗。如果子弹还有效，内层循环才检查它与每架敌机是否碰撞。`&&` 两侧条件都成立，才算一次有效命中。
-2. 命中时先标记这颗子弹失效，再给敌机扣血。普通敌机初始生命是 30，英雄机普通子弹的伤害是 50。扣到 0 后敌机会失效，此时 `score += enemy.getPoints()` 会加上普通敌机的 10 分。其他敌机的击落分是 20 分，道具掉落由敌机类型决定。
+2. 命中时先标记这颗子弹失效，再给敌机扣血。普通敌机初始生命是 30，英雄机普通子弹的伤害是 50。扣到 0 后敌机会失效，此时 `score += enemy.getPoints()` 会加上普通敌机的 10 分。其他敌机的击落分是 20 分，道具掉落由敌机类型决定。当前版本的 `emitEffect()` 同时为实验六的渲染器记录命中或爆炸位置。
 3. `break` 只退出内层循环，所以同一颗子弹到此为止，外层还会检查其他子弹。循环内先做标记，等碰撞检查结束后再移除失效对象，避免在遍历同一列表时改变它的内容。机身碰撞另有检查，所以屏幕上没有英雄机子弹时，相撞仍会结算。`events` 记录「命中」等事件，实验三会用它播放音效。
 
 ## 运行与验证

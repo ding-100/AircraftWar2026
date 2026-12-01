@@ -1,6 +1,6 @@
 package edu.hitsz.aircraftwar.game;
 
-// Sizes in playfield coordinates, matching the original drawable pixels.
+// Collision dimensions in playfield coordinates, independent of artwork resolution.
 public enum Sprite {
     HERO(100, 83),
     MOB(75, 50),

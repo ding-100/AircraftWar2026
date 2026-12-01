@@ -25,6 +25,7 @@ public final class GameSession {
     private final List<BaseBullet> heroBullets = new ArrayList<>();
     private final List<BaseBullet> enemyBullets = new ArrayList<>();
     private final List<Supply> supplies = new ArrayList<>();
+    private final List<CombatEffect> frameEffects = new ArrayList<>();
 
     private int ticks;
     private int spawnCounter;
@@ -52,6 +53,7 @@ public final class GameSession {
     }
 
     public EnumSet<GameEvent> update() {
+        frameEffects.clear();
         EnumSet<GameEvent> events = EnumSet.noneOf(GameEvent.class);
         if (isGameOver()) {
             return events;
@@ -147,8 +149,11 @@ public final class GameSession {
                     enemy.decreaseHp(bullet.getPower());
                     events.add(GameEvent.BULLET_HIT);
                     if (enemy.notValid()) {
+                        emitEffect(CombatEffect.Kind.EXPLOSION, enemy);
                         score += enemy.getPoints();
                         dropSupplies(enemy);
+                    } else {
+                        emitEffect(CombatEffect.Kind.HIT, bullet);
                     }
                     break;
                 }
@@ -160,6 +165,7 @@ public final class GameSession {
         for (AbstractEnemy enemy : enemies) {
             if (!enemy.notValid() && hero.crash(enemy)) {
                 enemy.vanish();
+                emitEffect(CombatEffect.Kind.EXPLOSION, enemy);
                 if (!isShieldActive()) {
                     hero.decreaseHp(hero.getHp());
                 }
@@ -185,10 +191,7 @@ public final class GameSession {
                 case HEALTH -> hero.restoreHp(30);
                 case FIRE -> hero.boostFire(false);
                 case SUPER_FIRE -> hero.boostFire(true);
-                case BOMB -> {
-                    enemies.forEach(AbstractEnemy::onBomb);
-                    enemyBullets.forEach(AbstractFlyingObject::vanish);
-                }
+                case BOMB -> applyBomb(supply);
                 case FREEZE -> {
                     enemies.forEach(AbstractEnemy::onFreeze);
                     for (BaseBullet bullet : enemyBullets) {
@@ -203,6 +206,28 @@ public final class GameSession {
                     ? GameEvent.BOMB_EXPLODED : GameEvent.SUPPLY_COLLECTED);
             supply.vanish();
         }
+    }
+
+    private void applyBomb(Supply bomb) {
+        emitEffect(CombatEffect.Kind.BOMB_WAVE, bomb);
+        for (AbstractEnemy enemy : enemies) {
+            if (enemy.notValid()) {
+                continue;
+            }
+            int previousHp = enemy.getHp();
+            enemy.onBomb();
+            if (enemy.notValid()) {
+                emitEffect(CombatEffect.Kind.EXPLOSION, enemy);
+            } else if (enemy.getHp() < previousHp) {
+                emitEffect(CombatEffect.Kind.HIT, enemy);
+            }
+        }
+        enemyBullets.forEach(AbstractFlyingObject::vanish);
+    }
+
+    private void emitEffect(CombatEffect.Kind kind, AbstractFlyingObject source) {
+        frameEffects.add(new CombatEffect(kind, source.getLocationX(), source.getLocationY(),
+                source.getSprite().width));
     }
 
     private void removeInactiveObjects() {
@@ -233,6 +258,10 @@ public final class GameSession {
 
     public List<? extends AbstractFlyingObject> getSupplies() {
         return supplies;
+    }
+
+    public List<CombatEffect> getFrameEffects() {
+        return List.copyOf(frameEffects);
     }
 
     public int getBackgroundOffset() {

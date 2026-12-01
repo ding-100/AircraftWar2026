@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 
 import edu.hitsz.aircraftwar.game.AbstractFlyingObject;
@@ -17,7 +18,12 @@ import static edu.hitsz.aircraftwar.game.AbstractFlyingObject.FIELD_HEIGHT;
 import static edu.hitsz.aircraftwar.game.AbstractFlyingObject.FIELD_WIDTH;
 
 final class GameRenderer {
+    private static final float SUPPLY_SCALE = 1.25f;
+    private static final float PROJECTILE_SCALE = 1.24f;
+
     private final GameImages images;
+    private final CombatEffectsRenderer effects;
+    private final RectF spriteBounds = new RectF();
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint uiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int textColor;
@@ -27,6 +33,7 @@ final class GameRenderer {
 
     GameRenderer(Context context, Difficulty difficulty) {
         images = new GameImages(context.getResources(), difficulty);
+        effects = new CombatEffectsRenderer(images.explosion);
         textColor = context.getColor(R.color.game_text);
         panelColor = context.getColor(R.color.game_panel);
         scoreLabel = context.getString(R.string.game_score);
@@ -39,31 +46,56 @@ final class GameRenderer {
         canvas.drawBitmap(images.background, 0, offset, bitmapPaint);
         canvas.drawBitmap(images.background, 0, offset - FIELD_HEIGHT, bitmapPaint);
 
-        drawObjects(canvas, session.getSupplies());
-        drawObjects(canvas, session.getEnemies());
-        drawObjects(canvas, session.getHeroBullets());
-        drawObjects(canvas, session.getEnemyBullets());
-        drawObject(canvas, session.getHero());
+        drawObjects(canvas, session.getSupplies(), SUPPLY_SCALE);
+        drawObjects(canvas, session.getEnemies(), 1f);
+        drawProjectiles(canvas, session.getHeroBullets());
+        drawProjectiles(canvas, session.getEnemyBullets());
+        AbstractFlyingObject hero = session.getHero();
+        drawSprite(canvas, Sprite.HERO, hero.getLocationX(), hero.getLocationY(), 1f);
         if (session.isShieldActive()) {
-            AbstractFlyingObject hero = session.getHero();
-            drawSprite(canvas, Sprite.SHIELD, hero.getLocationX(), hero.getLocationY() + 20);
+            drawSprite(canvas, Sprite.SHIELD, hero.getLocationX(), hero.getLocationY() + 20, 1f);
         }
+        effects.draw(canvas, session.getFrameEffects());
         drawHud(canvas, session);
     }
 
-    private void drawObjects(Canvas canvas, List<? extends AbstractFlyingObject> objects) {
+    boolean hasActiveEffects() {
+        return effects.hasActiveEffects();
+    }
+
+    private void drawObjects(Canvas canvas, List<? extends AbstractFlyingObject> objects, float scale) {
         for (AbstractFlyingObject object : objects) {
-            drawObject(canvas, object);
+            drawSprite(canvas, object.getSprite(), object.getLocationX(), object.getLocationY(), scale);
         }
     }
 
-    private void drawObject(Canvas canvas, AbstractFlyingObject object) {
-        drawSprite(canvas, object.getSprite(), object.getLocationX(), object.getLocationY());
+    private void drawProjectiles(Canvas canvas, List<? extends AbstractFlyingObject> projectiles) {
+        for (AbstractFlyingObject projectile : projectiles) {
+            int x = projectile.getLocationX();
+            int y = projectile.getLocationY();
+            int speedX = projectile.getSpeedX();
+            int speedY = projectile.getSpeedY();
+            Sprite sprite = projectile.getSprite();
+            if (speedX == 0 && speedY == 0) {
+                drawSprite(canvas, sprite, x, y, PROJECTILE_SCALE);
+                continue;
+            }
+            // The hero artwork points up and the enemy artwork points down by default.
+            int initialAngle = sprite == Sprite.HERO_BULLET ? 0 : 180;
+            float angle = (float) Math.toDegrees(Math.atan2(speedX, -speedY)) - initialAngle;
+            int saved = canvas.save();
+            canvas.rotate(angle, x, y);
+            drawSprite(canvas, sprite, x, y, PROJECTILE_SCALE);
+            canvas.restoreToCount(saved);
+        }
     }
 
-    private void drawSprite(Canvas canvas, Sprite sprite, int x, int y) {
+    private void drawSprite(Canvas canvas, Sprite sprite, int x, int y, float scale) {
         Bitmap bitmap = images.get(sprite);
-        canvas.drawBitmap(bitmap, x - sprite.width / 2f, y - sprite.height / 2f, bitmapPaint);
+        float halfWidth = sprite.width * scale / 2f;
+        float halfHeight = sprite.height * scale / 2f;
+        spriteBounds.set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
+        canvas.drawBitmap(bitmap, null, spriteBounds, bitmapPaint);
     }
 
     private void drawHud(Canvas canvas, GameSession session) {

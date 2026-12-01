@@ -134,7 +134,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
                 FrameEvents frame = new FrameEvents(events, session.getScore());
                 screenHandler.obtainMessage(FRAME_EVENTS, frame).sendToTarget();
             }
-            if (session.isGameOver()) {
+            if (session.isGameOver() && !renderer.hasActiveEffects()) {
                 return;
             }
             long delay = STEP_MILLIS - (SystemClock.uptimeMillis() - startedAt);

@@ -11,6 +11,7 @@ import java.util.EnumMap;
 
 final class GameImages {
     final Bitmap background;
+    final Bitmap explosion;
     private final EnumMap<Sprite, Bitmap> sprites = new EnumMap<>(Sprite.class);
 
     GameImages(Resources resources, Difficulty difficulty) {
@@ -20,6 +21,7 @@ final class GameImages {
             case HARD -> R.drawable.background_hard;
         };
         background = BitmapFactory.decodeResource(resources, backgroundId);
+        explosion = BitmapFactory.decodeResource(resources, R.drawable.fx_explosion);
         for (Sprite sprite : Sprite.values()) {
             sprites.put(sprite, BitmapFactory.decodeResource(resources, drawableId(sprite)));
         }
