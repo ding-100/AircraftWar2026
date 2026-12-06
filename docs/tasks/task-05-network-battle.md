@@ -2,7 +2,7 @@
 
 ## 实现概览
 
-这篇只按 `AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server` 目录里的 **5 个 Java 文件**来讲。建议在 Android Studio 左边打开源码，右边看这一节。表里的数字就是当前源码的行号，一条语句占了好几行时合在一起解释。空行和只用来收尾的花括号可以跳过。
+这篇按 `AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server` 目录里的 **5 个 Java 文件**来讲，最后补上手机端和服务端共用的 `NetworkConfig.java`。建议在 Android Studio 左边打开源码，右边看讲解。表里的数字就是当前源码的行号，一条语句占了好几行时合在一起解释。空行和只用来收尾的花括号可以跳过。
 
 先记住电脑上只启动了**一个 Java 程序**。它同时提供两项服务：`8888` 等玩家联机，`8080` 接收上传和查询成绩的请求。
 
@@ -13,6 +13,7 @@
 | [3. BattleRoom.java](#3-battleroomjava) | 房间收到分数后，什么时候转发、什么时候结算？ |
 | [4. RankHttpServer.java](#4-rankhttpserverjava) | 收到一个云榜请求，怎么判断是查询还是上传？ |
 | [5. CloudRanks.java](#5-cloudranksjava) | 一条成绩怎么写进 SQLite，之后又怎么查出来？ |
+| [6. NetworkConfig.java](#6-networkconfigjava) | 手机和服务端怎么用上同一组端口和云榜路径？ |
 
 手机端的入口只需要知道两件事：点「双人联机」会连服务端 `8888`，点「云排行榜」会访问 `8080`。下面用同一局做例子。甲先加入、拿到 30 分，乙拿到 50 分。双方结算后，甲把 30 分上传到普通云榜。 [手机菜单 MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
 
@@ -25,7 +26,7 @@
 | 行 | 这行在做什么 |
 | --- | --- |
 | 1 | `package` 声明这个类在 `edu.hitsz.aircraftwar.server` 包里。包就是给一组 Java 类分的目录和命名空间。 |
-| 3 | 引入两端共用的 `NetworkConfig`，后面要从它取默认端口。 |
+| 3 | 引入两端共用的 `NetworkConfig`，后面要从它取默认端口。这个文件在[第 6 节](#6-networkconfigjava)逐行讲解。 |
 | 5–7 | `IOException` 用来处理读写或关闭失败，`Files`、`Path` 分别用来操作文件目录和表示路径。 |
 | 9–11 | `public final class GameServer` 定义入口类。`final` 表示这个类不能被继承。空的 `private` 构造方法把创建实例的入口留在类内部。这份程序从静态的 `main()` 启动。 |
 
@@ -368,6 +369,36 @@ return insert.executeUpdate() == 1;
 | 75–77 | `open()` 用构造时保存的 `jdbcUrl` 打开数据库连接。建表、插入和查询都用它。 |
 | 79–82 | `requireDifficulty()` 检查传入的是不是 `EASY`、`NORMAL`、`HARD` 之一。不合法就抛出参数错误，外层 HTTP 方法会回 `400`。 |
 | 83–85 | 难度合法就返回原值，结束方法和类。 |
+
+## 6. NetworkConfig.java
+
+这个文件在 `protocol` 模块，手机端的 `app` 和电脑端的 `server` 都依赖它。它把双方需要一致的三项设置集中在一起。手机用这些值找到服务端，服务端用这些值开监听、登记云榜路径。 [NetworkConfig.java](../../AircraftWar2026/protocol/src/main/java/edu/hitsz/aircraftwar/net/NetworkConfig.java) · [app/build.gradle.kts](../../AircraftWar2026/app/build.gradle.kts) · [server/build.gradle.kts](../../AircraftWar2026/server/build.gradle.kts)
+
+```java
+public static final int BATTLE_PORT = 8888;
+public static final int RANK_PORT = 8080;
+public static final String RANK_PATH = "/api/ranks";
+```
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1 | `package edu.hitsz.aircraftwar.net;` 声明这个类所属的包。其他类通过这个包名导入 `NetworkConfig`。 |
+| 3 | `public final class NetworkConfig` 定义一个公开的配置类。类名前的 `final` 表示它不能被继承。 |
+| 4 | `BATTLE_PORT` 是对战端口，值为 `8888`。电脑端 `GameServer.main()` 默认让对战服务监听它，手机端 `BattleClient` 也用它连接。 |
+| 5 | `RANK_PORT` 是云榜端口，值为 `8080`。电脑端默认在这个端口开 HTTP 服务，手机端 `CloudRankClient` 用它拼出请求地址。 |
+| 6 | `RANK_PATH` 是云榜路径，值为 `/api/ranks`。服务端用它登记处理请求的位置，手机端也用它拼地址。上传和查询都走这条路径，由 `POST` 和 `GET` 区分。 |
+| 8–9 | 空的 `private NetworkConfig()` 是构造方法。`private` 把调用构造方法的权限留在类内部。类外的代码直接读公开的常量，例如 `NetworkConfig.BATTLE_PORT`。 |
+| 10 | 结束 `NetworkConfig` 类。 |
+
+这三个字段前面的 `public static final` 可以分开读。`public` 表示其他类可以取这个值，`static` 表示这个值挂在类名上，可以直接写 `NetworkConfig.BATTLE_PORT`，`final` 表示设置之后不能再给它赋值。
+
+**拿模拟器查普通榜走一遍。** 用户在弹窗里输入的 `10.0.2.2` 是电脑的地址。`CloudRankClient` 加上 `RANK_PORT`、`RANK_PATH` 和当前难度，就拼成下面的查询地址。服务器在 **8080 端口**收到请求后，用 **`/api/ranks` 路径**找到云榜处理方法，再用 `difficulty=NORMAL` 筛选普通榜。 [CloudRankClient.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/CloudRankClient.java) · [RankHttpServer.java](../../AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server/RankHttpServer.java)
+
+```text
+GET http://10.0.2.2:8080/api/ranks?difficulty=NORMAL
+```
+
+对战的例子更短。`BattleClient` 把弹窗里拿到的地址和 `BATTLE_PORT` 交给 `Socket`，连接 `10.0.2.2:8888`。双方从建立的连接里按行收发对战消息。 [BattleClient.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/BattleClient.java) · [GameServer.java](../../AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server/GameServer.java)
 
 ## 运行与验证
 
