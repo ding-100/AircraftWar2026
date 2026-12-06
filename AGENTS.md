@@ -56,6 +56,10 @@ All code generated or modified by the agent must follow these principles:
 
 - Add comments to explain non-obvious decisions, algorithms, and important edge cases.
 
+- Write comments in plain Chinese for a reader who is new to Java and Android. Explain unfamiliar code at the point where it appears, especially when Android calls a method, two threads share data, or coordinates change between the game and the screen.
+
+- Explain who calls the code, where its inputs come from, or why a check is needed when those details help the reader follow the program. Keep comments short and update them when the behavior changes.
+
 ### 2.4 Complexity Management
 
 - Avoid premature optimization.

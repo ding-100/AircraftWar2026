@@ -27,11 +27,13 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
     private final int borderColor;
     private final Object screenStateLock = new Object();
 
+    // 保存游戏场地画多大、从哪里开始画。绘图和触摸坐标换算共用这组数据。
     private volatile Viewport viewport = new Viewport(1f, 0f, 0f);
     private volatile boolean isRunning;
     private boolean isSurfaceReady;
     private boolean isScreenActive;
     private Thread gameThread;
+    // 主线程一次写入一对触摸坐标，游戏线程读取这一对坐标后才移动飞机。
     private volatile TouchPosition target;
 
     BaseGame(Context context, Difficulty difficulty, Handler screenHandler) {
@@ -41,6 +43,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
         renderer = new GameRenderer(context, difficulty);
         setContentDescription(context.getString(R.string.game_controls));
         borderColor = getResources().getColor(R.color.window_background, context.getTheme());
+        // 登记后，Android 会在绘图区创建、大小变化或销毁时通知当前控件。
         getHolder().addCallback(this);
     }
 
@@ -66,6 +69,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         float scale = Math.min(
                 (float) width / FIELD_WIDTH, (float) height / FIELD_HEIGHT);
+        // 取宽、高中较小的比例让场地完整放下，再把剩余空间平分，让场地居中。
         viewport = new Viewport(scale,
                 (width - FIELD_WIDTH * scale) / 2f,
                 (height - FIELD_HEIGHT * scale) / 2f);
@@ -79,6 +83,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
     }
 
     private void startLoopIfReady() {
+        // 页面进入前台和绘图区创建都可能调用这里，等两边都准备好后只启动一次。
         if (!isScreenActive || !isSurfaceReady || gameThread != null) {
             return;
         }
@@ -111,6 +116,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
         synchronized (screenStateLock) {
             while (isRunning && !isScreenActive) {
                 try {
+                    // wait() 会放开这把锁，主线程才能更新页面状态并唤醒游戏线程。
                     screenStateLock.wait();
                 } catch (InterruptedException exception) {
                     return false;
@@ -137,6 +143,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
             if (session.isGameOver() && !renderer.hasActiveEffects()) {
                 return;
             }
+            // 本轮更新和绘图用掉的时间从目标间隔里扣除，线程只休息剩下的时间。
             long delay = STEP_MILLIS - (SystemClock.uptimeMillis() - startedAt);
             if (delay > 0) {
                 try {
@@ -171,6 +178,7 @@ final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runn
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE
                 || action == MotionEvent.ACTION_UP) {
+            // 手指坐标先减去场地的左上角偏移，再除以缩放比例，得到游戏里的位置。
             Viewport current = viewport;
             if (current.scale() > 0) {
                 target = new TouchPosition(
