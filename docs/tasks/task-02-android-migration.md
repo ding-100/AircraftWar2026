@@ -58,7 +58,22 @@ return new Intent(context, GameActivity.class)
 
 ### 1.4 游戏页怎么把飞机大战放到屏幕上？
 
-游戏页面的 `startRound()` 里，下面三行把游戏放进页面。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+现在已经离开主菜单。Android 创建 `GameActivity` 后，会调用这个新页面自己的 `onCreate()`。下面几行先加载游戏页布局，找到放游戏的区域，再读取主菜单传来的难度。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+```java
+setContentView(R.layout.activity_game);
+ScreenInsets.applyTo(findViewById(R.id.game_root));
+gameContainer = findViewById(R.id.game_container);
+difficulty = Difficulty.fromName(getIntent().getStringExtra(EXTRA_DIFFICULTY));
+```
+
+- `activity_game.xml` 定义了顶部的难度文字、返回按钮和下方预留给游戏的区域。`findViewById(R.id.game_container)` 找到这块区域，把它存入 `gameContainer`。 [activity_game.xml](../../AircraftWar2026/app/src/main/res/layout/activity_game.xml)
+- 沿用刚才点「简单」的例子，`getIntent()` 拿到主菜单发来的请求，`getStringExtra(EXTRA_DIFFICULTY)` 取出字符串 `"EASY"`，`Difficulty.fromName()` 再把它转成代码里能用的 `Difficulty.EASY`。后面设置顶部标题、创建游戏控件时都用这一份 `difficulty`。 [Difficulty.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/Difficulty.java)
+- 游戏页把返回按钮连到 `finish()`。按下后，Android 结束当前游戏页面，回到之前的主菜单。
+
+`onCreate()` 做完准备后，会根据请求里的服务器地址选择开局方式。上面点的是单人「简单」，请求里没有服务器地址，新开的游戏也还没有最终分数，所以走 `startRound()`。联机入口会先走配对流程，详见[实验五](task-05-network-battle.md#实现概览)。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+`startRound()` 会先把 `finalScore` 设为 `IN_PROGRESS`，意思是「这局还没有最终分数」。代码用 `-1` 表示这个状态，因此结算时的 `0` 分也能正确区分。每局还会创建一个新的 `roundId`，它像这局成绩的编号，保存成绩时会一起传给本地排行榜。接着，这三行把游戏控件放进页面。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
 
 ```java
 gameContainer.removeAllViews();
@@ -71,6 +86,12 @@ gameContainer.addView(game);
 - `addView(game)` 把新控件放进页面。`BaseGame` 创建时还会准备 `GameSession` 和 `GameRenderer`。前者记住这一局的飞机、子弹、血量和分数，后者把这些数据画出来。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
 
 `BaseGame` 是 Android 的一种绘图控件，源码写作 `extends SurfaceView`。`SurfaceView` 能提供一块独立的绘图区，游戏线程就可以在这块区域画图。
+
+### 1.5 画面已经放进去了，谁告诉游戏现在可以开始？
+
+`startRound()` 最后会执行 `game.setScreenActive(isResumed)`。`isResumed` 记录游戏页现在能不能和玩家交互。同一次开局里，`GameActivity` 还没进入可交互状态时，可以先把 `BaseGame` 放进页面。等 Android 调用 `onResume()`，单人局还在进行时，页面再调用 `game.setScreenActive(true)`。绘图区也准备好后，`BaseGame` 才启动游戏线程。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java) · [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+按 Home 时，Android 调用 `GameActivity.onPause()`。它把 `isResumed` 改成 `false`，再叫 `BaseGame` 暂停。回到同一个游戏页，Android 会再调用 `onResume()`，继续同一局。可以把这两份工作分开记。**游戏页负责告诉 `BaseGame`「现在可以继续」或「先停一下」，`BaseGame` 负责让游戏线程执行或等待。** [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
 
 ## 2. 屏幕上的飞机图片从哪儿来？
 
@@ -246,6 +267,32 @@ if (enemy.notValid()) {
 
 一架敌机一旦被标为失效，同一轮后面的碰撞检查就会跳过它，所以两颗弹同时飞过也只计一次分。普通敌机自然飞到场地底部时也会被移除，计分只在英雄弹击毁敌机的分支里发生。 [AbstractEnemy.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/aircraft/AbstractEnemy.java)
 
+## 7. 游戏结束了，谁弹出结算框？
+
+接着看刚才那局。你已经拿到 10 分，之后英雄机血量变成 0。`GameSession` 会产生一个 `GAME_OVER` 事件，也就是一条「本局结束了」的通知。`BaseGame.run()` 把这一轮的事件和当前分数一起装进 `FrameEvents`，交给 `screenHandler`。 [GameSession.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/GameSession.java) · [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+```java
+FrameEvents frame = new FrameEvents(events, session.getScore());
+screenHandler.obtainMessage(FRAME_EVENTS, frame).sendToTarget();
+```
+
+这里的 `screenHandler` 就是 `startRound()` 创建 `BaseGame` 时传进去的 `gameHandler`。看它在游戏页的定义。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+```java
+private final Handler gameHandler = new Handler(Looper.getMainLooper(), this::handleGameMessage);
+```
+
+`Looper.getMainLooper()` 指定在主线程处理消息。`this::handleGameMessage` 把当前游戏页的 `handleGameMessage()` 交给 `Handler`，让它收到消息时调用。这样游戏线程负责报告结束，游戏页在主线程上弹窗。
+
+在单人模式下，如果这条消息带有 `GAME_OVER`，`handleGameMessage()` 就执行下面两行。刚才那局带来的是 10，所以 `finalScore` 会从 `-1` 变成 `10`，`showResult()` 读到它后显示「本局得分 10」。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+```java
+finalScore = frame.score();
+showResult();
+```
+
+弹窗上的「再玩一局」会重新调用 `startRound()`，创建新的 `BaseGame` 和 `GameSession`，所以分数从 0、生命从 100 开始。「记录成绩」会把当前难度、最终得分和局编号送到排行榜页面。页面暂时在后台时，`showResult()` 会先返回，`onResume()` 看见已经有最终分数时会再尝试显示。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java) · [实验四的存分流程](task-04-rank-and-sqlite.md#实现概览)
+
 ## 验收时怎么讲开发思路
 
 可以先用自己的话说一遍：
@@ -266,6 +313,8 @@ if (enemy.notValid()) {
 | 老师问 | 先打开 |
 | --- | --- |
 | 点「简单」后，下一页怎么知道你选了哪个难度？ | `MainActivity` 的点击监听把 `Difficulty.EASY` 交给 `launch()`，`GameActivity` 再从收到的 `Intent` 读出难度。 |
+| `GameActivity` 和 `BaseGame` 各管什么？ | `GameActivity` 放置游戏控件、处理页面暂停和结算。`BaseGame` 读触摸位置、更新一局并把画面画出来。用 `startRound()` 看两者怎么接上。 |
+| 为什么结算要经过 `Handler`？ | `BaseGame.run()` 在游戏线程。它把分数和结束事件送到 `gameHandler`，`GameActivity.handleGameMessage()` 在主线程接收并弹窗。 |
 | 直接调用 `run()` 为什么不行？ | `startLoopIfReady()`。直接调用会在当前线程跑，`start()` 才会启动新线程。 |
 | 游戏线程在 `wait()`，主线程怎么拿锁？ | `awaitActiveScreen()` 和 `setScreenActive()`。先找释放锁的等待，再找主线程怎样唤醒。 |
 | 手指按下时谁执行，为什么 `run()` 里找不到？ | `onTouchEvent()` 写 `target`，`run()` 读 `target`。 |
