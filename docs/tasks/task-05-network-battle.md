@@ -1,8 +1,8 @@
-# 实验五 · 服务端 Java 源码逐行讲解
+# 实验五 · 联机与云榜源码逐行讲解
 
 ## 实现概览
 
-这篇按 `AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server` 目录里的 **5 个 Java 文件**来讲，最后补上手机端和服务端共用的 `NetworkConfig.java`。建议在 Android Studio 左边打开源码，右边看讲解。表里的数字就是当前源码的行号，一条语句占了好几行时合在一起解释。空行和只用来收尾的花括号可以跳过。
+第 1–6 节讲服务端的 **5 个 Java 文件**和双方共用的 `NetworkConfig.java`。第 7–13 节讲手机端，按菜单、联机、云榜的顺序看。建议在 Android Studio 左边打开源码，右边看讲解。表里的数字对应仓库中的源码行号，一条语句占了好几行时合在一起解释。工作区里临时增加的注释可能会让后面的行号偏移。空行和只用来收尾的花括号可以跳过。 [跳到客户端阅读顺序](#客户端阅读顺序)
 
 打开源码可以先读类和方法前面的 `/** ... */`，这叫 Javadoc。类前的注释说明它负责什么。方法前的注释里，`@param` 说明调用者应该传什么，`@return` 说明调用者会拿到什么，`@throws` 说明遇到什么问题时会抛出异常。逐行表格中的行号已按带 Javadoc 的源码更新。
 
@@ -407,6 +407,288 @@ GET http://10.0.2.2:8080/api/ranks?difficulty=NORMAL
 
 对战的例子更短。`BattleClient` 把弹窗里拿到的地址和 `BATTLE_PORT` 交给 `Socket`，连接 `10.0.2.2:8888`。双方从建立的连接里按行收发对战消息。 [BattleClient.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/BattleClient.java) · [GameServer.java](../../AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server/GameServer.java)
 
+## 客户端阅读顺序
+
+还是用前面的那一局。甲先连上，乙加入后两人开局，最后甲把 30 分上传到普通榜。可以先在 Android Studio 打开要看的文件，再用下表跳到对应的讲解。
+
+| 想看哪一步 | 按顺序读这些文件 |
+| --- | --- |
+| 点菜单、填地址 | [MainActivity.java](#7-mainactivityjava) → [ServerAddressDialog.java](#8-serveraddressdialogjava) |
+| 联机开局、同步分数、结算 | [GameActivity.java](#9-gameactivityjava) → [BattleMatch.java](#10-battlematchjava) → [BattleClient.java](#11-battleclientjava) |
+| 选本地成绩上传、刷新云榜 | [CloudRankActivity.java](#12-cloudrankactivityjava) → [CloudRankClient.java](#13-cloudrankclientjava) |
+
+## 7. MainActivity.java
+
+这是首页。甲点「双人联机」或「云排行榜」时，这个页面先询问服务器地址，拿到地址以后再打开对应页面。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–7 | 声明包，引入 Android 页面、页面状态、开关控件和游戏难度。 |
+| 9–17 | Android 创建主菜单时调用 `onCreate()`。先加载菜单布局、给系统栏留空间，再把封面裁成圆角。 |
+| 19–23 | 找到音乐开关，先读上次保存的值，之后在用户切换时保存新值。 |
+| 25–28 | 三个单机按钮都调用 `launch()`，各自传入不同难度。 |
+| 30–33 | 联机按钮被点后，打开地址弹窗。输入有效地址并点「连接」后，才调用 `createBattleIntent()`。它把地址和音乐开关传给游戏页。 |
+| 34–36 | 云榜也先问地址。确认后，把地址交给 `CloudRankActivity`。 |
+| 37–40 | 本地榜直接打开展示，从简单难度开始。这里结束菜单的设置。 |
+| 42–46 | `launch()` 负责单机跳转，把难度和声音设置交给游戏页。单机创建过程详见[实验二](task-02-android-migration.md)。 |
+
+```java
+findViewById(R.id.play_online).setOnClickListener(view ->
+        ServerAddressDialog.show(this, R.string.online_battle, host ->
+                startActivity(GameActivity.createBattleIntent(this, host, MusicSettings.isEnabled(this)))));
+```
+
+外面的 `view ->` 等你点菜单，里面的 `host ->` 等你在弹窗确认地址。`host` 是弹窗稍后传进来的字符串，例如 `10.0.2.2`。这就是两层箭头各自在等谁调用。
+
+## 8. ServerAddressDialog.java
+
+这个文件只管一件事。**让用户填服务器地址，检查格式，确认后把地址交回菜单登记的方法。** 联机端口和云榜端口都由后面的网络类添加。 [ServerAddressDialog.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/ServerAddressDialog.java)
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–9 | 声明包，引入页面、弹窗、文本框和布局。 |
+| 11–13 | `URI` 用来检查地址格式，`URISyntaxException` 是格式不合法时的异常，`Consumer<String>` 表示接收一个字符串的方法。 |
+| 15–20 | 定义弹窗工具。`HOST` 是保存地址用的名字，`EMULATOR_HOST` 是模拟器默认值。私有构造方法把使用入口留给静态的 `show()`。 |
+| 22–23 | 菜单调用 `show()`，传入当前页面、标题资源编号和确认后要执行的 `onConnect`。先打开名为 `network` 的应用私有设置。 |
+| 24–28 | 创建单行输入框，配置适合输入网址的键盘和提示。曾输入过地址就恢复它，否则显示 `10.0.2.2`。 |
+| 29–33 | 创建一个容器，给输入框留左右边距，宽度铺满，按内容决定高度。 |
+| 35–38 | 组装弹窗，填标题、帮助文字和刚准备好的输入框。 |
+| 39–41 | 放上取消和连接按钮，显示弹窗。连接按钮的点击逻辑会在下一行单独设置，便于输入有误时继续留在弹窗里。 |
+| 42–47 | 点击「连接」后读取文字，用 `trim()` 去掉两端空白。格式不合要求时，在输入框上显示错误并结束这次处理。 |
+| 48–52 | 保存通过检查的地址，关掉弹窗，再调用 `onConnect.accept(host)`。这一步才会执行上节 `host ->` 右边的跳转。 |
+| 54–61 | 用 `host` 构造一份地址，能取出主机名就通过。构造失败会返回 `false`。检查的是格式，真正尝试连接发生在网络类里。 |
+
+下面这三行连着读。保存地址之后关闭弹窗，最后把地址传给菜单。 [ServerAddressDialog.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/ServerAddressDialog.java)
+
+```java
+settings.edit().putString(HOST, host).apply();
+dialog.dismiss();
+onConnect.accept(host);
+```
+
+## 9. GameActivity.java
+
+先把这个类当成**游戏页面的负责人**。它把游戏控件放进页面，按联机状态显示「等待」「对手几分」和结算。每个玩家各有自己的 `BaseGame`。具体的飞机移动仍由实验二的游戏循环负责。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+### 1–76 行 · 分清从哪个入口进来
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–13 | 声明包，引入页面、跳转请求、消息、弹窗和画面控件。 |
+| 15–20 | 引入难度、游戏事件、声音、联机状态和生成局编号的 `UUID`。 |
+| 22–28 | 定义游戏页及几项数据的名字。`EXTRA_*` 对应打开页面时带的参数，`STATE_*` 对应系统重建页面时用的数据。`-1` 表示单机还未结算。 |
+| 30 | 创建处理游戏消息的 `Handler`。`Looper.getMainLooper()` 指定在主线程处理，`this::handleGameMessage` 指明收到消息要调用的方法。 |
+| 31–40 | 存游戏容器、游戏控件、联机对象、联机提示文字、音频、难度、局编号、最终分数、前台状态和结算框。联机入口才会创建 `battle`。 |
+| 42–46 | 创建指向游戏页的 `Intent`，装入难度和声音开关。 |
+| 48–50 | 联机入口沿用这个请求，固定传普通难度，再把服务器地址放进去。 |
+| 52–58 | 加载游戏布局、找到预留的区域，从请求中取出难度。 |
+| 59–65 | 有旧页面数据时恢复最终分数和局编号，再设置顶部标题及返回按钮。 |
+| 67–69 | 如果开着声音，就创建游戏音频对象。 |
+| 70–76 | 有联机地址时走 `startBattle()`。单机且还没结算时直接走 `startRound()`。两条入口从这里分开。 |
+
+### 78–160 行 · 连接、建游戏和退出页面
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 78–82 | `startBattle()` 发现这是系统重建的旧联机页面时会结束页面。玩家要从菜单重新发起连接。 |
+| 83–86 | 显示联机状态文字，把页头改为「双人联机」。 |
+| 87–89 | 创建 `BattleMatch`，交给它两个方法，随后连接。`gameHandler::post` 用来把任务排给主线程，`this::renderBattle` 用来把新的联机状态画到页面上。 |
+| 91–96 | `startRound()` 重置结算状态并生成新编号，移走旧游戏控件，再创建这一局的 `BaseGame`。联机时要等服务器发开局消息才会来到这里。 |
+| 97–104 | 让音频准备这一局，并告诉游戏控件页面当前是否在前台。绘图区也准备好后，游戏线程才会启动。 |
+| 106–115 | 回到游戏页时，先标记在前台。如果是联机，读出最新状态，按条件恢复声音，再刷新提示。 |
+| 116–129 | 联机处于 `PLAYING` 才继续游戏。其余是单机恢复与结算，见[实验二](task-02-android-migration.md)。 |
+| 131–141 | 切出页面时暂停游戏循环和音频。TCP 连接的关闭由后面的销毁流程负责。 |
+| 143–148 | 保存最终分数和局编号，供重建页面时读取。 |
+| 150–160 | 页面销毁时清掉待处理消息，关闭已有的联机连接，释放已有音频。玩家在比赛中返回主菜单后，服务器能从连接结束开始走退出流程。 |
+
+```java
+battle = new BattleMatch(gameHandler::post, this::renderBattle);
+battle.connect(host);
+```
+
+这里的两个 `::` 都在登记之后要调用的方法。收到网络消息时，先用第一个方法把任务送到主线程，再由联机状态对象在需要刷新时调用第二个方法。
+
+### 162–254 行 · 上报分数、显示结算
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 162–166 | 主线程收到 `BaseGame` 的一帧消息。先检查类型和页面是否还有效，然后从消息里拿出分数及事件。 |
+| 167–170 | 按事件播放音效，并判断这帧有没有 `GAME_OVER`，有就表示本机英雄机阵亡。 |
+| 171–172 | 联机时把本机总分和阵亡状态交给 `BattleMatch.reportScore()`。 |
+| 173–178 | 单机在这一步直接结算。处理完成返回 `true`，告诉 `Handler` 这条消息已处理。 |
+| 180–183 | `renderBattle()` 收到一份联机状态。页面正在退出时直接返回。 |
+| 184–193 | 按阶段选提示文字。等待时提示等人，进行中显示对手得分，自己阵亡后显示等待对手，终局显示双方分数。提前离开和断线有各自提示。 |
+| 194–196 | 把文字写到页面上。进入 `PLAYING` 且还没有游戏控件时才创建一局。以后更新对手分数也会运行这个方法，已有游戏就继续留着。 |
+| 197–206 | 正常结束、对手离开或断线时暂停游戏。中止的情况也暂停音频，随后显示相应窗口。 |
+| 208–217 | `showBattleResult()` 先检查页面是否可见、是否已有弹窗，再以胜负或中止作为标题，显示分数或中止原因。返回按钮调用 `finish()`。 |
+| 218–224 | 收到正常的最终结果时才加「记录成绩」。弹窗关闭后清空引用。 |
+| 226–232 | 把服务端的 `WIN`、`LOSS`、`DRAW` 换成页面上的文字资源编号。 |
+| 234–237 | 带着难度、最终得分和局编号打开本地排行榜，再结束游戏页。 |
+| 239–254 | 以下是单机结算。它也可以存分、重玩或返回。联机弹窗用上面的 `showBattleResult()`。详见[实验二的结算讲解](task-02-android-migration.md)。 |
+
+## 10. BattleMatch.java
+
+这个类负责记住**这台手机眼里的对局进展**。例如甲自己阵亡、乙还活着时，甲的阶段是 `LOCAL_FINISHED`。甲的游戏停止更新，`BattleMatch` 还可以继续收乙的分数。它把需要联网的事交给下一节的 `BattleClient`。 [BattleMatch.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/BattleMatch.java)
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–9 | 声明网络包，引入共用消息、安排任务的 `Executor` 和接收数据的 `Consumer`。这个类的对局状态由页面主线程处理。 |
+| 10–16 | `Phase` 列出连接中、等待、游戏中、本机阵亡等阶段。最终结算、对手离开和断线是三种终止状态。 |
+| 18–25 | `State` 把阶段、本机分数、对手分数、对手是否阵亡和胜负放在一起。新建时正在连接，两人都为 0 分，胜负未知。 |
+| 27–32 | 建立网络层，登记两种处理动作。收到消息就把 `receive(message)` 交给主线程。断开则把 `end(DISCONNECTED)` 交给主线程。 |
+| 34–41 | `connect()` 先把「正在连接」通知页面，再让网络层连接。`state()` 供页面恢复时查询最新状态。 |
+| 43–46 | `reportScore()` 只在进行中处理。没有死亡且分数与上次相同时直接返回，避免重复报分。 |
+| 47–53 | 把总分和死亡标志转为 `SCORE` 或 `DEAD`，交给网络层发送。本机阵亡时切到 `LOCAL_FINISHED` 并立即通知页面，连接仍用于收对方的更新。 |
+| 55–58 | `receive()` 在主线程处理网络层转交的消息。页面已关闭或对局已终止时跳过。 |
+| 59–63 | `WAITING` 改成等待，`START` 改成开局，`OPPONENT` 更新对手的分数和阵亡状态。更新对手时沿用本机当前阶段。 |
+| 64–68 | `RESULT` 表示服务端结算。先关闭网络，再把双方最终分数和胜负存进 `FINISHED` 状态，通知页面。 |
+| 69–72 | 对手离开发送 `OPPONENT_LEFT`。出现在这里的其他不合适类型按断线处理。 |
+| 74–79 | `end()` 处理断开或中止。在对局尚未结束时关闭连接，保留已知分数并通知页面。 |
+| 81–84 | `publish()` 先保存一份新状态，再调用 `onChange.accept(state)`，执行游戏页登记的 `renderBattle()`。 |
+| 86–91 | 游戏页销毁时调用 `close()`，先标记关闭，再让网络层关闭资源。 |
+
+```java
+client = new BattleClient(
+        message -> mainThread.execute(() -> receive(message)),
+        () -> mainThread.execute(() -> end(Phase.DISCONNECTED)));
+```
+
+外层 `message ->` 的输入由网络线程提供。里层 `() ->` 表示把「用这条消息更新状态」先包成一个任务，等主线程有机会再执行。断开那条动作只需要知道已经断线，所以没有输入参数。
+
+## 11. BattleClient.java
+
+前一节决定**要发什么消息**，这个文件负责**把消息写进 TCP 连接，或从连接里读出来**。它有一条线程读、一条线程写。读线程等服务器消息时，写线程还可以发出本机分数。 [BattleClient.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/BattleClient.java)
+
+### 1–68 行 · 打开连接并接收消息
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–8 | 声明网络包，引入日志、JSON、消息类型和默认对战端口。 |
+| 9–16 | 引入文字读写、异常、网络地址和 `Socket`，约定按 UTF-8 读写文字。 |
+| 17–21 | 引入线程池、任务被拒绝时的异常、可安全比较并修改的布尔值、接收消息的 `Consumer`。 |
+| 23–28 | 命名日志标签，准备一个 `Socket`、单线程读写队列以及关闭标记。`new Socket()` 先创建一个对象，真正建立连接发生在 44 行。 |
+| 29–31 | 保存收消息和处理断开的方法，以及写文字的 `output`。读线程会准备 `output`，写线程会读取它，所以声明为 `volatile`。 |
+| 33–40 | 构造方法保存 `BattleMatch` 给的两个动作。`connect(host)` 把联网读消息的任务交到读线程执行。 |
+| 42–46 | 读线程用地址和 `BATTLE_PORT` 连接服务端，连接等待上限设为 5000 毫秒。连上后设置小消息尽快发送，并打印调试日志。 |
+| 47–50 | 从连接中分别取得输出流和输入流。输出流包装成按文字写的 `output`，输入流包装成能按行读的 `input`。 |
+| 51–53 | 每读到一行就解码成一个 `BattleMessage`。读到 `null` 表示这条连接的输入结束。 |
+| 54–57 | 检查消息类型是否存在。若是结算消息，也要有胜负结果，否则按错误处理。 |
+| 58–60 | 把有效消息交给 `onMessage`。这个动作会把任务送到主线程，再交给 `BattleMatch.receive()`。 |
+| 61–68 | 连接失败、读取出错或 JSON 不合法时记录日志。正常读完或出错，都会在 `finally` 里走断开清理。 |
+
+### 70–116 行 · 发分数消息并收尾
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 70–76 | `send()` 把写入任务交给写线程。连接收尾后队列可能不再接任务，这时跳过本次写入。 |
+| 78–82 | `writeMessage()` 把消息编成 JSON 写入输出流，加换行表示一条消息结束，再把缓冲内容交给连接发送。 |
+| 83–89 | 写入失败时记录错误并断开连接。 |
+| 91–95 | `disconnect()` 调用 `stop()`。只有第一个成功开始关闭的人才会发送「已断开」的通知。 |
+| 97–100 | `compareAndSet(false, true)` 把「检查还开着」和「标为已关」合在一个动作里。读线程和写线程几乎同时发现错误时，只有一个会继续关。 |
+| 101–110 | 关闭 `Socket`。即使关它时出错，仍会在 `finally` 停掉两个任务队列，返回本次是否负责收尾。 |
+| 112–116 | 页面主动关闭时用 `close()`，它直接清理资源。正常结算也会调用它。 |
+
+```java
+output.write(Json.encode(message));
+output.newLine();
+output.flush();
+```
+
+比如甲从 20 分变到 30 分，发出的是携带总分 30 的 `SCORE` 消息。服务器 [BattleServer.java](#2-battleserverjava) 用 `readLine()` 接住一整行。反过来，服务器回一行 `OPPONENT`，客户端的读线程用同样的方式收到它。
+
+## 12. CloudRankActivity.java
+
+这是云排行榜页面。它自己能读实验四的本地记录，联网时会交给下一节的 `CloudRankClient`。**从甲手机里选成绩用本地 SQLite，上传和刷新榜单才访问服务端。** [CloudRankActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/CloudRankActivity.java)
+
+### 1–97 行 · 进入页面、连接按钮和列表
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–14 | 声明包，引入页面、弹窗、跳转请求、数据库异常、日志和控件。 |
+| 16–22 | 引入难度、上传数据、HTTP 客户端，以及实验四已有的列表适配器和本地数据库。 |
+| 24–30 | 引入网络异常、以枚举为键的表、列表、后台队列和列表转换工具。 |
+| 32–36 | 定义云榜页面，准备地址和难度的参数名、单线程任务队列、难度对应的按钮表。 |
+| 38–44 | 保存当前难度、网络对象、本地数据库、列表适配器、提示文字、刷新和上传按钮。默认先看简单榜。 |
+| 46–48 | 在主菜单创建跳转请求，用 `host` 参数携带服务器地址。 |
+| 50–57 | 页面创建时沿用榜单布局。有恢复状态时把上次选择的难度读回来。 |
+| 58–62 | 用地址创建 `CloudRankClient`，再取得这台手机自己的 SQLite。绑定页面控件后发出查询。 |
+| 64–71 | 设置标题、返回按钮，隐藏本地榜的操作列。显示刷新按钮，点它就重新查询。 |
+| 72–75 | 把底部按钮改为「上传本地成绩」，点击后调用 `pickLocalScore()`。 |
+| 77–81 | 复用实验四的 `RankAdapter`。传入 `null` 表示没有删除操作，列表空时显示提示文字。 |
+| 82–89 | 用三种难度做键，分别存起按钮。循环登记按钮点击动作，并标出当前选中的难度。 |
+| 91–97 | 用户点了不同难度才换筛选项。先更新按钮状态，再查询新榜单。 |
+
+### 99–146 行 · 查榜、挑本地记录、上传
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 99–104 | 保存当前要查的难度，显示「正在读取」，清掉旧的重试动作和旧列表。 |
+| 105 | 把 `client.list(mode.name())` 登记成后台任务。点「普通」时，传进去的是字符串 `NORMAL`。 |
+| 106–110 | 查到数据后，先准备空榜时的提示，再把服务端返回的 `CloudScore` 转成适配器认识的 `RankEntry`，交给列表显示。 |
+| 111–115 | 查询失败时显示错误，设置点击提示可重试。 |
+| 117–121 | 点上传按钮时先读取当前难度的本地成绩。后台读完后，把列表交给 `showScorePicker()`。 |
+| 123–127 | 对应难度没有本地成绩时显示提示，直接返回。 |
+| 128–130 | 把成绩列表转换为选项文本，例如「甲 · 30 分」。`String[]::new` 交给 `toArray()` 用来创建文字数组。 |
+| 131–136 | 显示选择框。Android 把点击的选项编号传给 `position`，`entries.get(position)` 找回同一个位置的实际记录，再开始上传。 |
+| 138–146 | 从所选记录取局编号、难度、姓名和分数，组成 `ScoreSubmission`。上传成功提示并刷新榜单，失败时显示错误。 |
+
+```java
+.setItems(choices, (dialog, position) -> uploadScore(mode, entries.get(position)))
+```
+
+例如甲点了「甲 · 30 分」，弹窗把它在数组中的位置传给 `position`。菜单上的这一行文字对应 `entries` 中的一条完整记录，那才是要上传的数据。
+
+### 148–196 行 · 谁跑后台，谁更新屏幕
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 148–149 | `runRequest()` 接收三个动作，分别是要做的任务、成功后要做的事、失败后要做的事。`T` 代表任务这次返回的数据类型。开始前先让页面进入忙碌状态。 |
+| 150–153 | 由 `worker` 线程执行 `request.run()`。拿到结果以后，将「用这份结果更新界面」交给 `finishRequest()`。 |
+| 154–159 | 遇到网络、参数或数据库异常，记到 `AircraftWarCloud` 日志中，随后安排失败回调。 |
+| 161–168 | `runOnUiThread()` 让下面的动作回主线程。只有页面还可用，才解除忙碌状态并执行对应的更新。 |
+| 170–175 | 忙时禁用提示区、刷新、上传和难度按钮，处理完再恢复。这样用户可以看出当前请求还在进行。 |
+| 177–179 | `toast()` 根据传入的文字资源编号显示一条短提示。 |
+| 181–185 | 页面需要保存状态时记住选中的难度，用于重建。 |
+| 187–191 | 页面销毁时停止后台队列。 |
+| 193–196 | `Request<T>` 约定一个 `run()`，所以可以把一段 Lambda 当成任务传进 `runRequest()`。其余花括号结束接口和页面类。 |
+
+## 13. CloudRankClient.java
+
+这个类只负责**准备 HTTP 请求、发给云榜、读回结果**。它由上一节安排在后台线程调用。可以对照服务端的 [RankHttpServer.java](#4-rankhttpserverjava) 看，一边在发请求，另一边正好在收。 [CloudRankClient.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/CloudRankClient.java)
+
+### 1–38 行 · 设置地址并查询榜单
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–7 | 声明网络包，引入云榜记录、上传数据、端口配置和 JSON 工具。 |
+| 8–17 | 引入 HTTP 连接、地址表示、读文字、字符编码和转换列表需要的 Java 类型。 |
+| 19–24 | 构造方法把菜单传来的 `host` 存起来，例如 `10.0.2.2`。同一个页面接着查榜、上传时会使用这个服务器地址。 |
+| 26–29 | `list()` 按当前难度拼出 `difficulty=NORMAL` 之类的查询条件。HTTP 默认方法是 GET，先检查响应码是否表示成功。 |
+| 30–32 | 从成功响应读取正文，把收到的 UTF-8 文本各行合起来。 |
+| 33–38 | 把 JSON 结果解析成 `CloudScore` 数组并转成列表。结束时关闭读取对象和这次 HTTP 连接。 |
+
+### 40–76 行 · 上传正文、处理状态码
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 40–43 | `upload()` 收到用户选中的成绩，准备一次 HTTP 请求，把记录编码成 UTF-8 JSON 字节。 |
+| 44–47 | 请求方法改为 `POST`，打开输出，告诉服务端正文格式和字节数。 |
+| 48–50 | 从连接拿到输出流，把 JSON 正文写进去。资源管理块在写完后关闭输出流。 |
+| 51–55 | 查看服务器返回的状态码，结束时关闭连接。云榜页用调用是否成功来决定显示哪种提示。 |
+| 57–61 | `open()` 将 `http`、服务器地址、`8080`、`/api/ranks` 和查询条件拼起来，准备一条 HTTP 连接。查询普通榜时完整地址的末尾是 `/api/ranks?difficulty=NORMAL`。上传时 `query` 为 `null`。 |
+| 62–68 | 连接和读取超时各设为 5 秒。把连接交回调用者。网址格式无效时转成 `IOException`，由上层处理。 |
+| 70–71 | `requireSuccess()` 读取服务器回给这次请求的数字。 |
+| 72–76 | `200` 到 `299` 都算成功。比如查榜 `200`、重复上传 `200`、新建记录 `201`。碰到 `400`、`404` 或 `500` 就抛异常，云榜页进入失败处理。 |
+
+```java
+int status = connection.getResponseCode();
+if (status < 200 || status >= 300) {
+    throw new IOException("Ranking server returned HTTP " + status);
+}
+```
+
+再走一次完整的云榜例子。甲选中本地 30 分，页面让 `CloudRankClient.upload()` 用 POST 写正文，服务端回 `201`。甲的页面收到成功后走 `loadRanking()`，乙也可以在自己的页面点刷新。两次查询都由 `CloudRankClient.list()` 用 GET 向同一个服务端查普通榜。
+
 ## 运行与验证
 
 1. 在 `AircraftWar2026` 工程目录使用 JDK 17 或以上运行 `./gradlew :server:run`。看到两个端口的启动信息后，保持运行。需要独立脚本时，可以用 `./gradlew :server:installDist`，脚本在 `server/build/install/server/bin/server`。
@@ -414,10 +696,11 @@ GET http://10.0.2.2:8080/api/ranks?difficulty=NORMAL
 3. 保存甲的成绩，在普通云榜中上传。乙选择同一难度并刷新。重复上传同一局可以复查是否去重。
 4. 要单独跑服务端测试，在工程目录执行 `./gradlew :server:test`。`BattleServerTest` 检查配对、双方视角的结算和断开处理。`RankHttpServerTest` 检查榜单排序、去重、重启持久化和错误提交。 [BattleServerTest.java](../../AircraftWar2026/server/src/test/java/edu/hitsz/aircraftwar/server/BattleServerTest.java) · [RankHttpServerTest.java](../../AircraftWar2026/server/src/test/java/edu/hitsz/aircraftwar/server/RankHttpServerTest.java)
 
-本次整理时重新运行了 `:server:test`，4 项服务端测试均通过。之前的双模拟器联调和验收彩排均验证过实时分数、双方结算和跨设备查榜。两次结算样例分别为 110∶0 和 130∶0，对端按相反顺序显示。真机局域网连接仍待实测。
+补写客户端讲解时重新运行了 `:app:testDebugUnitTest` 和 `:server:test`，14 项 Android 单元测试和 4 项服务端测试均通过。之前的双模拟器联调和验收彩排均验证过实时分数、双方结算和跨设备查榜。两次结算样例分别为 110∶0 和 130∶0，对端按相反顺序显示。真机局域网连接仍待实测。
 
 ## 看完后怎么串起来讲
 
 1. **点联机到进房**。说出 `GameServer.main()`、`BattleServer.serve()`、`join()`、`BattleRoom.start()` 之间谁调用谁。
 2. **得分到结算**。从 `BattleServer.handle()` 的 `readLine()` 讲到 `BattleRoom.receive()`。找到判断两人阵亡的条件，解释为什么只有一个人阵亡时会继续转发，双方都阵亡才发结算。
 3. **上传到查榜**。从 `RankHttpServer.handle()` 区分 `POST` 和 `GET`，再打开 `CloudRanks.save()` 和 `list()`。讲清同一个局编号为什么只插一次，以及普通榜如何筛选难度。
+4. **手机怎样把后台收到的数据画出来**。联机从 `BattleClient` 读到一条消息，沿着 `BattleMatch` 找到 `GameActivity.renderBattle()`。云榜从 `CloudRankClient` 拿到列表，沿着 `finishRequest()` 找到回主线程刷新列表的地方。
