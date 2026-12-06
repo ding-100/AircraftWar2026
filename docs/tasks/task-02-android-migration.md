@@ -99,7 +99,36 @@ GameImages(Resources resources, Difficulty difficulty) {
 - `R.drawable.hero` 是构建生成的整数资源 ID。`BitmapFactory.decodeResource()` 用这个 ID 从应用资源中读取图片，解码成内存中的 `Bitmap`。`drawable-nodpi` 避免资源系统按屏幕密度自动缩放，场景统一用自己的比例画图。资源命名用小写字母、数字和下划线，例如 `bullet_hero.png`。
 - `Sprite` 是枚举，每个常量表示一种模型或图像类型。增强 `for` 循环逐个访问 `Sprite.values()`。`sprites` 的类型是 `EnumMap<Sprite, Bitmap>`，表示用枚举常量当键、用图片对象当值。这里在创建 `GameImages` 时解码一次，之后每帧直接查图。 [Sprite.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/Sprite.java)
 
-### 3. 游戏什么时候启动线程
+### 3. `BaseGame` 里的方法分别是谁调用的
+
+**先想一个动作。你用手指把飞机往右拖。** Android 收到手指移动的消息，就调用 `onTouchEvent()`。这个方法把目标位置记在 `target` 里，然后返回。游戏线程下一轮读到这个位置，再把飞机挪过去、画出来。这两步分别发生在两个线程里。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+下面是 `run()` 中处理这一轮游戏的代码。
+
+```java
+TouchPosition currentTarget = target;
+if (currentTarget != null && !session.isGameOver()) {
+    session.moveHero(currentTarget.x(), currentTarget.y());
+}
+EnumSet<GameEvent> events = session.update();
+drawFrame();
+```
+
+第一行拿到手指留下的位置。有可用位置而且游戏还没结束，就移动飞机。接着更新敌机、子弹和分数，最后画出这一帧。你会在 `run()` 里看到的是**读 `target`**，而写入它的 `onTouchEvent()` 是 Android 在你碰屏幕时调用的。Android 遇到这些事件就来调用我们写好的方法，这类方法叫**回调**。
+
+| 发生了什么 | 谁调用了哪个方法 | 它做什么 |
+| --- | --- | --- |
+| 打开一局游戏 | `GameActivity` 执行 `new BaseGame(...)` | 准备这一局的游戏数据和画图对象，并通过 `getHolder().addCallback(this)` 请 Android 通知绘图区的变化。 |
+| 游戏页面进入或离开前台 | `GameActivity` 调用 `setScreenActive()` | 告诉游戏线程现在可以继续，或先暂停。 |
+| 绘图区准备好了 | Android 调用 `surfaceCreated()` | 记下绘图区已就绪，再尝试启动游戏线程。 |
+| 绘图区大小变化 | Android 调用 `surfaceChanged()` | 重新计算场地画多大、放在什么位置。 |
+| 玩家按下、移动或松开手指 | Android 调用 `onTouchEvent()` | 记录目标位置。抬起时，这个方法还会调用 `performClick()` 处理控件的点击。 |
+| 游戏线程启动 | `gameThread.start()` 启动线程，Java 安排它执行 `run()` | 每一轮先用 `awaitActiveScreen()` 检查是否可以继续，再更新并用 `drawFrame()` 画图。 |
+| 绘图区要被销毁 | Android 调用 `surfaceDestroyed()`，它再调用 `stopLoop()` | 通知游戏线程退出，等它归还画布。 |
+
+这张表可以用来找调用入口。老师指着 `surfaceChanged()` 问它在哪里被调用时，可以答「我是通过 `addCallback(this)` 注册的，绘图区大小改变时 Android 会调用它」。指着 `onTouchEvent()` 问它怎么影响画面时，可以沿「写入 `target` → `run()` 读出位置 → 移动 → 重画」走一遍。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java) · [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+#### 什么时候可以启动游戏线程
 
 `BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runnable` 中，`extends` 表示继承绘图控件，`implements` 表示遵守接口的方法约定。Android 会在绘制区域就绪时调用 `surfaceCreated()`，而 Java 会在线程启动后调用 `Runnable` 约定的 `run()`。两个入口会在不同的时机发生，所以启动线程前要先检查状态。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
 
