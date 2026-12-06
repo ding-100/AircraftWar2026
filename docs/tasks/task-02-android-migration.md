@@ -222,7 +222,51 @@ drawFrame();
 
 ### 按 Home 后，游戏为什么会停？
 
-按 Home 时，`GameActivity.onPause()` 把页面状态改成暂停。游戏线程准备开始下一轮，发现页面暂时离开，就到 `awaitActiveScreen()` 里调用 `wait()`。`synchronized (screenStateLock)` 让两个线程轮流读写页面状态。**游戏线程等的时候会放开这把锁。** 所以切回时，主线程能拿到同一把锁，把页面状态改回来，再用 `notifyAll()` 叫醒它。游戏线程重新拿到锁后，会再检查一次条件。
+按 Home 到切回游戏，先只跟踪一个值 `isScreenActive`。主线程负责把它改成 `false` 或 `true`，游戏线程每轮开始前读它，决定先等还是继续。
+
+`screenStateLock` 是 `BaseGame` 创建的一个对象。Java 允许线程用这个对象做锁。两个方法都写 `synchronized (screenStateLock)`，所以这两段代码要**轮流拿同一把锁**。普通情况下，线程进入大括号前拿锁，离开时放锁。这里加锁是为了让「检查页面状态」和「决定要不要等」接得起来。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+**主线程写状态。** 下面是 `setScreenActive()` 里从拿锁到放锁的几行。`isActive` 是游戏页传进来的新状态。只有切回游戏时才需要唤醒正在等的线程。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+```java
+synchronized (screenStateLock) {
+    isScreenActive = isActive;
+    if (isActive) {
+        screenStateLock.notifyAll();
+    }
+}
+```
+
+**游戏线程读状态。** `run()` 每轮开始前都会调用 `awaitActiveScreen()`。`isRunning` 表示这条游戏线程是否还应该继续。线程还在运行、页面暂时不可用时，就进 `while` 等待。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+
+```java
+private boolean awaitActiveScreen() {
+    synchronized (screenStateLock) {
+        while (isRunning && !isScreenActive) {
+            try {
+                // wait() 会放开这把锁，主线程才能更新页面状态并唤醒游戏线程。
+                screenStateLock.wait();
+            } catch (InterruptedException exception) {
+                return false;
+            }
+        }
+        return isRunning;
+    }
+}
+```
+
+假设这次按 Home 后，绘图区还在，两条线程是这样交接的：
+
+| 什么时候 | 谁在拿锁、做了什么 |
+| --- | --- |
+| 你按 Home | 主线程在 `onPause()` 里调用 `setScreenActive(false)`，拿锁，把状态改为 `false`，离开大括号时放锁。 |
+| 游戏准备更新下一帧 | 游戏线程拿锁，发现页面暂时不可用，执行 `screenStateLock.wait()`。**这一步会放开这把锁，然后等待。** |
+| 你切回游戏 | 主线程拿锁，把状态改为 `true`，再调用 `notifyAll()`。主线程一直拿着锁，直到离开大括号。 |
+| 主线程放锁之后 | 被唤醒的游戏线程重新拿到锁，才能从 `wait()` 往下走。它回到 `while` 再检查一次，确认页面可用才继续下一帧。 |
+
+如果你很快就切回来，游戏线程可能还在画上一帧，没走到 `wait()`。等它来检查时，状态已经是 `true`，它就直接继续。如果它已经拿锁检查到 `false`，主线程就得等到它调用 `wait()` 交出锁以后才能改状态和通知。这样可以避免游戏线程先看见 `false`、主线程紧接着发完通知、游戏线程最后才开始等。
+
+`while` 每次都以重新拿锁后读到的状态为准。这里的 `wait()` 和游戏每帧末尾的 `Thread.sleep()` 用途不同，`wait()` 会暂时放开它等待的那把锁，`sleep()` 会保留已经拿到的锁。
 
 如果 Android 还要销毁绘图区，`surfaceDestroyed()` 会找 `stopLoop()` 停止旧线程。`interrupt()` 让处于等待或休息中的线程醒来处理退出，`join()` 等它收尾。这样系统拆掉绘图区之前，旧线程已经归还画布。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java) · [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
 
