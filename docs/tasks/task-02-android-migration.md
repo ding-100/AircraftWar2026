@@ -10,7 +10,53 @@
 
 ## 1. 点「简单」后，谁把游戏打开？
 
-在 Android 里，一个 `Activity` 管理一个页面。点开应用时，Android 按清单里的设置打开 `MainActivity`，也就是主菜单。你点「简单」后，主菜单打开 `GameActivity`，也就是游戏页面。 [AndroidManifest.xml](../../AircraftWar2026/app/src/main/AndroidManifest.xml) · [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+### 1.1 点应用图标，Android 怎么找到主菜单？
+
+在这个项目里，一个 `Activity` 管理一个页面。`MainActivity` 管主菜单，`GameActivity` 管游戏页面。清单 `AndroidManifest.xml` 登记了应用有哪些页面和从哪个页面启动。Android 找到标记了 `MAIN` 和 `LAUNCHER` 的 `MainActivity`，点应用图标时就创建这个页面，并调用它的 `onCreate()`。 [AndroidManifest.xml](../../AircraftWar2026/app/src/main/AndroidManifest.xml) · [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+
+下面是 `MainActivity.onCreate()` 中准备界面的三行。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+
+```java
+super.onCreate(savedInstanceState);
+setContentView(R.layout.activity_main);
+ScreenInsets.applyTo(findViewById(R.id.menu_root));
+```
+
+1. `super.onCreate(...)` 先执行父类 `Activity` 的创建逻辑。`savedInstanceState` 是系统在重建页面时可能交还的旧状态，第一次打开时它通常是 `null`。
+2. `R.layout.activity_main` 指向 `activity_main.xml` 这份布局。`setContentView()` 根据布局里的描述创建菜单上的文字、图片和按钮，把它们放到页面上。 [activity_main.xml](../../AircraftWar2026/app/src/main/res/layout/activity_main.xml)
+3. `R.id.menu_root` 是这份布局里最外层控件的编号。`findViewById()` 按编号找到这个已创建的控件，`ScreenInsets.applyTo()` 再给系统状态栏和导航栏留出空间。把这句放在 `setContentView()` 后面，才能找到刚创建的控件。 [ScreenInsets.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/ScreenInsets.java)
+
+### 1.2 点「简单」那一刻，哪行代码开始执行？
+
+菜单创建时，`onCreate()` 会执行下面这行。它先找到 ID 为 `play_easy` 的按钮，再登记点击时要做的事。`play_easy` 这个名字来自布局 XML 中的按钮定义。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java) · [activity_main.xml](../../AircraftWar2026/app/src/main/res/layout/activity_main.xml)
+
+```java
+findViewById(R.id.play_easy).setOnClickListener(view -> launch(Difficulty.EASY));
+```
+
+箭头 `->` 前面的 `view` 由 Android 在你点击时传入，指的就是被点到的控件。箭头后面的 `launch(Difficulty.EASY)` 到那时才执行。`Difficulty.EASY` 是提前定义好的「简单」难度。点「普通」和「困难」也会调用同一个 `launch()`，各自给它不同的难度。 [Difficulty.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/Difficulty.java)
+
+### 1.3 游戏页怎么知道你选的是「简单」？
+
+先假设你把音乐开关关了，再点「简单」。`MainActivity.launch()` 此时读到的难度是 `Difficulty.EASY`，声音设置是 `false`。它把这两个值交给 `GameActivity.createIntent()`，再用 `startActivity()` 请 Android 打开游戏页。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+
+```java
+startActivity(GameActivity.createIntent(this, difficulty, MusicSettings.isEnabled(this)));
+```
+
+`Intent` 是用来向 Android 发出页面跳转请求的对象，也可以带参数。下面是游戏页准备这份请求的几行。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+```java
+return new Intent(context, GameActivity.class)
+        .putExtra(EXTRA_DIFFICULTY, difficulty.name())
+        .putExtra(EXTRA_SOUND_ENABLED, isSoundEnabled);
+```
+
+`GameActivity.class` 指定要打开的页面。每个 `putExtra()` 都用一个名字保存一个值，方便下一页按同一个名字取回来。这个例子保存了字符串 `"EASY"` 和开关值 `false`。Android 创建 `GameActivity` 后，它在自己的 `onCreate()` 里通过 `getIntent()` 拿到请求，把 `"EASY"` 转回 `Difficulty.EASY`，也根据 `false` 跳过声音初始化。现在游戏页知道自己要运行哪种难度。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+
+音乐开关会先恢复上次保存的值，再监听你之后的切换。本地榜点开直接显示，联机和云榜会先让你确认服务器地址。这些入口可以在熟悉简单难度的打开过程后再看。 [实验三的音乐开关讲解](task-03-interface-and-audio.md#3-音乐开关为什么重启后还在) · [实验五的联机流程](task-05-network-battle.md#实现概览)
+
+### 1.4 游戏页怎么把飞机大战放到屏幕上？
 
 游戏页面的 `startRound()` 里，下面三行把游戏放进页面。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
 
@@ -219,6 +265,7 @@ if (enemy.notValid()) {
 
 | 老师问 | 先打开 |
 | --- | --- |
+| 点「简单」后，下一页怎么知道你选了哪个难度？ | `MainActivity` 的点击监听把 `Difficulty.EASY` 交给 `launch()`，`GameActivity` 再从收到的 `Intent` 读出难度。 |
 | 直接调用 `run()` 为什么不行？ | `startLoopIfReady()`。直接调用会在当前线程跑，`start()` 才会启动新线程。 |
 | 游戏线程在 `wait()`，主线程怎么拿锁？ | `awaitActiveScreen()` 和 `setScreenActive()`。先找释放锁的等待，再找主线程怎样唤醒。 |
 | 手指按下时谁执行，为什么 `run()` 里找不到？ | `onTouchEvent()` 写 `target`，`run()` 读 `target`。 |
