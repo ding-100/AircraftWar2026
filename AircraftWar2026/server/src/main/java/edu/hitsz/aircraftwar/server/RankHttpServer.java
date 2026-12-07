@@ -33,6 +33,7 @@ final class RankHttpServer implements AutoCloseable {
      */
     RankHttpServer(int port, CloudRanks ranks) throws IOException {
         this.ranks = ranks;
+        // 默认 8080 端口创建 http 服务
         server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext(NetworkConfig.RANK_PATH, this::handle);
         server.setExecutor(workers);

@@ -1,5 +1,7 @@
 # 飞机大战 2026 实验记录
 
+- 总览串联：[全流程串联指南（启动、渲染、单轮、联机、排行榜）](project-walkthrough.md)
+
 | 实验 | 文档 |
 | --- | --- |
 | 实验二 | [从桌面迁移到 Android](tasks/task-02-android-migration.md) |

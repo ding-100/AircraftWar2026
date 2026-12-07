@@ -21,6 +21,7 @@ final class ServerAddressDialog {
 
     static void show(Activity activity, int title, Consumer<String> onConnect) {
         var settings = activity.getSharedPreferences("network", Context.MODE_PRIVATE);
+        // 创建单行输入框
         EditText address = new EditText(activity);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setSingleLine(true);
