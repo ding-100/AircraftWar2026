@@ -54,7 +54,7 @@ return new Intent(context, GameActivity.class)
 
 `GameActivity.class` 指定要打开的页面。每个 `putExtra()` 都用一个名字保存一个值，方便下一页按同一个名字取回来。这个例子保存了字符串 `"EASY"` 和开关值 `false`。Android 创建 `GameActivity` 后，它在自己的 `onCreate()` 里通过 `getIntent()` 拿到请求，把 `"EASY"` 转回 `Difficulty.EASY`，也根据 `false` 跳过声音初始化。现在游戏页知道自己要运行哪种难度。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
 
-音乐开关会先恢复上次保存的值，再监听你之后的切换。本地榜点开直接显示，联机和云榜会先让你确认服务器地址。这些入口可以在熟悉简单难度的打开过程后再看。 [实验三的音乐开关讲解](task-03-interface-and-audio.md#3-音乐开关为什么重启后还在) · [实验五的联机流程](task-05-network-battle.md#实现概览)
+音乐开关会先恢复上次保存的值，再监听你之后的切换。本地榜点开直接显示，联机和云榜会先让你确认服务器地址。这些入口可以在熟悉简单难度的打开过程后再看。 [实验三的音乐开关讲解](task-03-interface-and-audio.md#4-musicsettingsjava) · [实验五的联机流程](task-05-network-battle.md#实现概览)
 
 ### 1.4 游戏页怎么把飞机大战放到屏幕上？
 
@@ -335,7 +335,7 @@ finalScore = frame.score();
 showResult();
 ```
 
-弹窗上的「再玩一局」会重新调用 `startRound()`，创建新的 `BaseGame` 和 `GameSession`，所以分数从 0、生命从 100 开始。「记录成绩」会把当前难度、最终得分和局编号送到排行榜页面。页面暂时在后台时，`showResult()` 会先返回，`onResume()` 看见已经有最终分数时会再尝试显示。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java) · [实验四的存分流程](task-04-rank-and-sqlite.md#实现概览)
+弹窗上的「再玩一局」会重新调用 `startRound()`，创建新的 `BaseGame` 和 `GameSession`，所以分数从 0、生命从 100 开始。「记录成绩」会把当前难度、最终得分和局编号送到排行榜页面。页面暂时在后台时，`showResult()` 会先返回，`onResume()` 看见已经有最终分数时会再尝试显示。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java) · [实验四的存分流程](task-04-rank-and-sqlite.md#实现概览与阅读顺序)
 
 ## 验收时怎么讲开发思路
 

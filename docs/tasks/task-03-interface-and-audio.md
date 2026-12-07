@@ -1,173 +1,276 @@
-# 实验三 · 难度界面、游戏音频与结算
+# 实验三 · 难度界面、游戏音频与结算（逐行讲解）
 
 ## 任务概述
 
-在实验二的游戏循环上加入主菜单。玩家能选择简单、普通或困难，改变音乐开关，并在对局结束时查看分数、重玩或返回。当前版本还通过实验四接入了「记录成绩」。
+在实验二的游戏循环上加入主菜单与完整音频系统。玩家可以在主菜单选择「简单」「普通」「困难」、开关背景音乐与音效，并在对局中听到普通背景乐、Boss 专属背景乐及命中/道具/炸弹/结束短音效；英雄机阵亡后弹出结算对话框，可选择「再玩一局」「返回菜单」，或通过实验四接入的「记录成绩」。
 
 ## 关键概念
 
-- **XML 布局和 View**。XML 描述按钮等控件长什么样、放在哪里。Android 创建这些控件后，Java 可以找到它们并设置点击行为。一个能显示或接收操作的控件通常是一个 View。
-- **Intent**。请求 Android 执行某个操作的信息对象。这里直接指定了要打开的 Activity，再附带难度和音频开关。这些附带的键值参数叫 extra。
-- **Handler 和 Looper**。Handler 可以把消息放入某个线程的待办队列，Looper 在所属线程上循环处理这些消息。游戏线程把事件发给主线程的 Handler，主线程才能安全地显示对话框。
-- **MediaPlayer 和 SoundPool**。MediaPlayer 适合持续播放背景音乐，可以暂停并从原位置继续。SoundPool 适合预加载短音效，并在命中、捡道具等事件发生时播放。
-- **SharedPreferences**。Android 提供的少量键值设置存储。本项目用它记住音乐开关，下次打开应用还能读回来。
+- **XML 布局和 View**：XML 描述按钮、开关等控件长什么样、放在哪里。Android 创建这些控件后，Java 通过 `findViewById()` 找到它们并绑定点击行为。
+- **Intent 与 Extra**：请求 Android 打开下一个 Activity 的信封对象，可以用 `putExtra()` 附带难度名称和音乐开关状态。
+- **SharedPreferences**：Android 提供的轻量级键值对持久化存储，本项目用它记住音乐开关，杀掉应用重启后仍能读回。
+- **Handler 和 Looper**：`BaseGame` 运行在独立游戏线程，不能直接弹对话框或操作页面；它通过绑定在主线程 `Looper` 上的 `Handler` 把每帧事件投递回 `GameActivity` 处理。
+- **MediaPlayer、SoundPool 与音频焦点**：`MediaPlayer` 适合循环播放长背景乐并保留暂停进度；`SoundPool` 适合预加载低延迟短音效；`AudioManager` 音频焦点用于和其他 App 礼貌协调发声权。
 
-## 实现概览
+## 实现概览与阅读顺序
 
-按「普通」后，`MainActivity` 用 Intent 打开 `GameActivity`。游戏页读取难度，用它创建 `BaseGame` 和本局状态。玩游戏时，`GameSession` 收集每帧事件，`BaseGame` 用 Handler 发给游戏页。游戏页根据事件更新音乐和短音效，收到结束事件后显示结算。
+打开源码前先看类和方法上的 `/** ... */`（Javadoc）：类注释说明职责，方法注释里的 `@param`、`@return` 说明输入与返回。表中的行号对应当前带 Javadoc 的源码；空行和纯收尾花括号在表格里按段合并说明。
 
-下面的代码块节选自当前源码，可按链接找到完整文件。
+下面按 **“从主菜单点「普通」→ 开启音乐开局 → 命中与 Boss 换曲 → 阵亡结算”** 的顺序逐文件阅读：
 
-## 关键代码
+| 阅读顺序 | 对应文件 | 先回答一个问题 |
+| --- | --- | --- |
+| 1 | [MainActivity.java](#1-mainactivityjava) | 点下「普通」按钮和切换音乐开关时，执行哪几行？ |
+| 2 | [Difficulty.java](#2-difficultyjava) | 三档难度的出敌和 Boss 参数是怎么绑在枚举里的？ |
+| 3 | [DifficultyLabels.java](#3-difficultylabelsjava) | 游戏页顶部标题怎么把 `NORMAL` 变成中文「普通」？ |
+| 4 | [MusicSettings.java](#4-musicsettingsjava) | 音乐开关为什么关闭应用重启后还记得上次状态？ |
+| 5 | [ScreenInsets.java](#5-screeninsetsjava) | 为什么标题和按钮不会被状态栏、刘海屏挡住？ |
+| 6 | [GameEvent.java](#6-gameeventjava) | 游戏逻辑层是怎么通知主线程“出 Boss 了 / 命中了 / 结束了”？ |
+| 7 | [GameAudio.java](#7-gameaudiojava) | 音频焦点、前后台切换、背景乐和短音效是怎么统一协调的？ |
+| 8 | [MyMediaPlayer.java](#8-mymediaplayerjava) | 普通背景乐和 Boss 背景乐是怎么无缝切换并记住进度的？ |
+| 9 | [MySoundPool.java](#9-mysoundpooljava) | 短音效为什么要等加载完成回调后才能播放？ |
+| 10 | [GameActivity 与 BaseGame 的衔接行段](#10-gameactivity-与-basegame-的衔接行段) | 难度参数怎么传进来，帧事件怎么从游戏线程回到结算框？ |
 
-### 1. XML 里的按钮如何连到 Java
+---
 
-这是「普通」按钮的布局。 [activity_main.xml](../../AircraftWar2026/app/src/main/res/layout/activity_main.xml)
+## 1. MainActivity.java
 
-```xml
-<Button
-    android:id="@+id/play_normal"
-    style="@style/Widget.AircraftWar.PrimaryButton"
-    android:layout_width="0dp"
-    android:layout_height="wrap_content"
-    android:layout_marginStart="@dimen/space_8"
-    android:layout_weight="1"
-    android:text="@string/difficulty_normal" />
-```
+主菜单页面，也是 `AndroidManifest.xml` 里登记的应用入口。布局定义在 [activity_main.xml](../../AircraftWar2026/app/src/main/res/layout/activity_main.xml)，三个难度按钮用 `layout_width="0dp"` 配合 `layout_weight="1"` 平分一行宽度。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
 
-- `@+id/play_normal` 为按钮声明了名字，构建后 Java 可以用 `R.id.play_normal` 查到它。`@string/difficulty_normal` 则引用另一种资源，显示的是「普通」。
-- 三个难度按钮并排放在横向容器里。`dp` 是 Android 布局的尺寸单位，会随设备屏幕密度换算成像素。这里的 `0dp` 配合 `layout_weight="1"`，表示宽度交给容器按权重分配。三个按钮权重相同，因此平分留给按钮的宽度。
-- 按钮本身只知道外观。下面三行把点击操作注册到对应按钮上。 [MainActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MainActivity.java)
+### 1–60 行 · 加载菜单、恢复开关、分发入口
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–7 | 声明包名，引入 `Activity`、状态容器 `Bundle`、开关控件 `Switch` 和难度枚举 `Difficulty`。 |
+| 13 | 定义主菜单类 `MainActivity`，`final` 表示不再被继承。 |
+| 19–22 | `onCreate()` 在主菜单创建时由 Android 调用；`super.onCreate(...)` 先完成父类初始化。 |
+| 23 | `setContentView(R.layout.activity_main)` 按 XML 创建菜单上的全部文字、封面、开关和按钮。 |
+| 24 | 调用 `ScreenInsets.applyTo()` 给根布局 `menu_root` 加上系统状态栏和导航栏的安全区边距。 |
+| 26 | 让封面容器 `menu_art` 沿圆角背景裁切内部图片，避免方角图片盖住圆角。 |
+| 29–30 | 找到音乐开关控件 `music_switch`，从 `MusicSettings.isEnabled(this)` 读出上次保存的值并设到界面上。 |
+| 31–32 | 注册开关状态变化监听；用户拨动开关时，Android 传入新值 `isChecked`，立即写入 `MusicSettings`。 |
+| 35–37 | 分别给简单、普通、困难三个按钮注册点击监听；点击时各自调用 `launch()` 并传入对应难度枚举。 |
+| 40–42 | 给「双人联机」按钮注册监听：先弹地址输入框，用户输入合法 `host` 确认后跳转到联机版 `GameActivity`。 |
+| 43–45 | 给「云排行榜」按钮注册监听：同样先确认服务器地址，再打开 `CloudRankActivity`。 |
+| 47–48 | 给「排行榜」按钮注册监听：直接打开本地排行榜 `RankActivity`，默认先看简单难度。 |
+| 56–59 | `launch()` 读取当前最新音乐开关，通过 `GameActivity.createIntent()` 打包难度与声音参数并调用 `startActivity()` 打开游戏页。 |
 
 ```java
-findViewById(R.id.play_easy).setOnClickListener(view -> launch(Difficulty.EASY));
-findViewById(R.id.play_normal).setOnClickListener(view -> launch(Difficulty.NORMAL));
-findViewById(R.id.play_hard).setOnClickListener(view -> launch(Difficulty.HARD));
+Switch music = findViewById(R.id.music_switch);
+music.setChecked(MusicSettings.isEnabled(this));
+music.setOnCheckedChangeListener((button, isChecked) ->
+        MusicSettings.setEnabled(this, isChecked));
 ```
 
-`view -> launch(Difficulty.NORMAL)` 是一个 lambda。箭头左边的 `view` 是被点击的控件，由 Android 传入。箭头右边是点击发生时要执行的动作。这行代码先把动作交给控件，等玩家点击才调用 `launch()`。`Difficulty` 是 Java 的枚举，即一组有限、可命名的值，这里有 `EASY`、`NORMAL` 和 `HARD`。 [Difficulty.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/Difficulty.java)
+注意 30 行必须写在 31 行之前：先恢复旧开关状态，再注册监听，这样初始化时不会多余触发一次写入磁盘。
 
-### 2. 下一页怎样知道玩家选了「普通」
+---
 
-`MainActivity.launch()` 调用下面的方法构造 Intent，再把返回值交给 `startActivity()`。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+## 2. Difficulty.java
+
+用枚举把三档难度的数值配置集中在一起，避免把数字散落到刷怪和射击代码里。 [Difficulty.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/Difficulty.java)
+
+### 1–55 行 · 三档难度参数与按名称还原
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、6 | 声明游戏逻辑包并定义公开枚举 `Difficulty`。 |
+| 8 | `EASY`：同屏最多 3 架普通敌机，每 50 步刷怪、每 30 步射击、速度 6，Boss 速度与血量均为 0（不出 Boss）。 |
+| 10 | `NORMAL`：同屏最多 5 架普通敌机，每 40 步刷怪、每 20 步射击、速度 8，Boss 速度 5、血量 300。 |
+| 12 | `HARD`：同屏最多 6 架普通敌机，每 30 步刷怪、每 15 步射击、速度 10，Boss 速度 6、初始血量 400。 |
+| 14–19 | 6 个包级可见的不可变字段，直接供同包的 `GameSession` 和 `RandomEnemySpawner` 读取。 |
+| 31–39 | 枚举构造方法，把上面括号里的 6 个数字分别赋给对应字段。 |
+| 47–54 | `fromName(String name)` 遍历 `values()`，把 `Intent` 里传过来的字符串（例如 `"NORMAL"`）还原回枚举；如果传入 `null` 或未知字符串，安全回退到 `EASY`。 |
+
+---
+
+## 3. DifficultyLabels.java
+
+把逻辑层枚举转成界面展示用的中文字符串资源编号，让 `game` 包保持纯 Java、不依赖 Android 的 `R.string`。 [DifficultyLabels.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/DifficultyLabels.java)
+
+### 1–26 行 · 枚举到字符串资源的映射
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3、8 | 声明界面包，引入 `Difficulty` 并定义包级工具类 `DifficultyLabels`。 |
+| 10–11 | 私有空构造方法，禁止外部 `new DifficultyLabels()`，只通过类名调静态方法。 |
+| 19–25 | `nameOf()` 用 `switch` 表达式把 `EASY`、`NORMAL`、`HARD` 分别映射到 `R.string.difficulty_easy`、`difficulty_normal`、`difficulty_hard`。`GameActivity` 用它设置顶部标题栏文字。 |
+
+---
+
+## 4. MusicSettings.java
+
+封装 `SharedPreferences` 读写，把音乐总开关保存到应用私有目录的 XML 配置文件中。 [MusicSettings.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MusicSettings.java)
+
+### 1–45 行 · 读取与持久化音乐开关
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–4 | 声明包并引入 `Context` 和 `SharedPreferences`。 |
+| 9–14 | 定义工具类、键名常量 `AUDIO_ENABLED = "audio_enabled"` 以及私有空构造方法。 |
+| 22–24 | `isEnabled()` 从配置里按 `AUDIO_ENABLED` 读布尔值；首次安装还没有该键时，默认返回 `true`（开启声音）。 |
+| 32–34 | `setEnabled()` 调用 `edit()` 打开编辑器，`putBoolean()` 写入新值，`apply()` 立刻更新内存并异步落盘，不阻塞主线程。 |
+| 42–44 | `preferences()` 获取名为 `"settings"` 的本应用私有配置对象（`MODE_PRIVATE` 表示其他应用无法读写）。 |
+
+---
+
+## 5. ScreenInsets.java
+
+处理全面屏手机的状态栏、底部导航条和前置摄像头挖孔区域，四个页面在 `onCreate()` 里都调用它。 [ScreenInsets.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/ScreenInsets.java)
+
+### 1–33 行 · 自动累加系统安全区边距
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–5 | 引入 `Insets`、`View` 和 `WindowInsets`。 |
+| 11–14 | 定义工具类及私有构造方法。 |
+| 21–25 | `applyTo(View root)` 先记下布局 XML 里原本设置好的左、上、右、下四个初始内边距（padding），避免每次回调重复累加导致越推越宽。 |
+| 26–31 | 注册 `OnApplyWindowInsetsListener`：系统分配窗口边距时，取出系统栏（状态栏 + 导航栏）与挖孔区（`displayCutout`）占用的像素 `bars`，叠加到初始 padding 上并回传 `windowInsets`。 |
+
+---
+
+## 6. GameEvent.java
+
+纯 Java 事件枚举，充当游戏逻辑层（`GameSession`）与音频/结算层（`GameActivity` / `GameAudio`）之间的桥梁。 [GameEvent.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/game/GameEvent.java)
+
+### 1–20 行 · 六种帧事件定义
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、7 | 在逻辑包中定义公开枚举 `GameEvent`。 |
+| 9 | `BULLET_HIT`：英雄子弹或敌机子弹命中目标，触发击中短音效。 |
+| 11 | `SUPPLY_COLLECTED`：英雄机拾取加血、火力或冰冻道具，触发补给音效。 |
+| 13 | `BOMB_EXPLODED`：英雄机拾取全屏炸弹并清场，触发爆炸音效。 |
+| 15 | `BOSS_ENTERED`：场上由无 Boss 变为出现 Boss，通知 `GameAudio` 切到 Boss 背景乐。 |
+| 17 | `BOSS_LEFT`：Boss 被击毁离场，通知 `GameAudio` 切回普通背景乐。 |
+| 19 | `GAME_OVER`：英雄机血量归零，停止背景乐、播结束音效并触发结算流程。 |
+
+---
+
+## 7. GameAudio.java
+
+音频系统的总控类，全部方法都在主线程由 `GameActivity` 调用，负责申请/归还系统音频焦点并协调 `MyMediaPlayer` 和 `MySoundPool`。 [GameAudio.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/GameAudio.java)
+
+### 1–70 行 · 初始化播放器、音效池与音频焦点
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–10 | 声明音乐包，引入 `AudioAttributes`、`AudioFocusRequest`、`AudioManager`、`GameEvent` 和 `Set`。 |
+| 16–25 | 定义 `GameAudio` 字段：系统音频管理器、焦点请求对象、双轨背景音乐 `music`、短音效池 `effects`，以及 5 个状态布尔量（是否前台、是否持焦点、是否有 Boss、本局是否结束、是否已释放）。 |
+| 32–36 | 构造方法先构造统一的 `AudioAttributes`：标明用途是游戏（`USAGE_GAME`）、内容是音乐（`CONTENT_TYPE_MUSIC`）。 |
+| 37–39 | 分别创建 `MyMediaPlayer`、`MySoundPool`，并从系统获取 `AudioManager`。 |
+| 40–45 | 构造 `AudioFocusRequest`：申请独占播放焦点（`AUDIOFOCUS_GAIN`），约定需要降音时改为暂停（`setWillPauseWhenDucked(true)`），并登记焦点变化回调 `this::onFocusChanged`。 |
+| 48–53 | `startRound()` 在新开一局时清除 `isFinished` 和 `isBossActive`，把两条背景乐都倒回开头并同步播放状态。 |
+| 60–64 | `setForeground(true)` 记录页面在前台，向系统请求音频焦点，把是否获批存入 `hasAudioFocus`。 |
+| 65–70 | `setForeground(false)` 放弃焦点并归还给系统（如让后台音乐 App 恢复），最后统一调用 `syncPlayback()` 暂停或恢复声音。 |
+
+### 77–130 行 · 消费帧事件、响应焦点与释放资源
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 77–82 | `playEvents()` 检查本帧有没有 `BOSS_ENTERED` 或 `BOSS_LEFT`，更新 `isBossActive`。 |
+| 83–85 | 如果本帧包含 `GAME_OVER`，将 `isFinished` 置为 `true`。 |
+| 86 | 立刻调 `syncPlayback()`：若 Boss 进出场会切曲，若游戏结束会先停背景乐。 |
+| 87–92 | 如果当前允许出声（`canPlay()` 为真），遍历本帧全部事件，交给 `effects.play(event)` 触发对应短音效（包括 `GAME_OVER` 的结束音效）。 |
+| 95–100 | `release()` 在 `GameActivity.onDestroy()` 时调用：先切为后台放弃焦点，标记 `isReleased = true`，再依次释放 `music` 和 `effects`。 |
+| 107–113 | `onFocusChanged()` 在来电话或别的 App 抢走声音时由系统回调；未释放时更新 `hasAudioFocus` 并立刻同步暂停或恢复。 |
+| 116–120 | `syncPlayback()` 把最终状态同时下发给两边：背景乐要求“允许发声且对局未结束”，音效池则在不允许发声时统一静音暂停。 |
+| 127–130 | `canPlay()` 判断“页面在前台 **且** 拿到系统音频焦点”，作为所有发声的统一闸门。 |
+
+---
+
+## 8. MyMediaPlayer.java
+
+管理普通背景乐（`R.raw.bgm`）和 Boss 背景乐（`R.raw.bgm_boss`）两条循环音轨。每条音轨包在内部类 `Track` 里，暂停时保留进度。 [MyMediaPlayer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/MyMediaPlayer.java)
+
+### 1–70 行 · 双轨协调与切曲逻辑
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–11 | 声明包，引入 `AssetFileDescriptor`、`MediaPlayer`、`Log`、`R` 和 `IOException`。 |
+| 17–23 | 定义日志标签、两条音轨 `regular` / `boss` 以及当前期望状态 `isBossActive`、`canPlay`。 |
+| 31–34 | 构造方法分别为普通曲和 Boss 曲创建一个 `Track`，内部异步开始加载解码。 |
+| 42–46 | `update()` 由 `GameAudio.syncPlayback()` 调用，记下最新状态并调用 `sync()`。 |
+| 49–52 | `reset()` 把两条音轨的进度都倒回 0 毫秒，供新一局从头播起。 |
+| 55–58 | `release()` 释放两条底层 `MediaPlayer`。 |
+| 61–69 | `sync()` 是核心切曲逻辑：有 Boss 时先停普通曲再按 `canPlay` 决定是否播 Boss 曲；无 Boss 时反过来停 Boss 曲、播普通曲。 |
 
 ```java
-static Intent createIntent(Context context, Difficulty difficulty, boolean isSoundEnabled) {
-    return new Intent(context, GameActivity.class)
-            .putExtra(EXTRA_DIFFICULTY, difficulty.name())
-            .putExtra(EXTRA_SOUND_ENABLED, isSoundEnabled);
+if (isBossActive) {
+    regular.setPlaying(false);
+    boss.setPlaying(canPlay);
+} else {
+    boss.setPlaying(false);
+    regular.setPlaying(canPlay);
 }
 ```
 
-1. `static` 表示可以直接用类名调用这个方法。此时游戏页还没有创建，`GameActivity.createIntent(...)` 就可以先描述要打开哪个页面。
-2. `Context` 提供当前 Android 运行环境，这里由主菜单传入自己的 Activity。`GameActivity.class` 指定要启动的类，具体的 Activity 对象由 Android 创建。
-3. `putExtra()` 把参数按键名放进 Intent，并返回同一个 Intent，所以可以连续调用。若选「普通」，`difficulty.name()` 放进去的是字符串 `NORMAL`，音频开关则保存为 `boolean`（只能是 `true` 或 `false`）。
-4. 游戏页的 `onCreate()` 使用 `Difficulty.fromName(getIntent().getStringExtra(EXTRA_DIFFICULTY))` 把字符串转回枚举，使用 `getBooleanExtra(EXTRA_SOUND_ENABLED, true)` 读开关。接下来选定背景和出敌参数。普通和困难的首领分数门槛每隔 300 分一个，场上已有首领时会等它离场。
+### 72–135 行 · 单条音轨 `Track` 的异步准备与控制
 
-### 3. 音乐开关为什么重启后还在
+| 行 | 这行在做什么 |
+| --- | --- |
+| 72–75 | 定义内部类 `Track`，保存底层 `MediaPlayer`、是否已解码就绪 `isPrepared`、当前是否在播放 `isPlaying`。 |
+| 84–85 | 构造方法先给播放器设置 `AudioAttributes`。 |
+| 86–90 | 注册准备完成监听：后台解码就绪后，标记 `isPrepared = true`、开启单曲循环 `setLooping(true)`，再立刻调用外层 `sync()`——这样就算准备完成得比 `onResume()` 晚，也能马上补播起来。 |
+| 91–96 | 注册出错监听：播放异常时重置状态、打印警告日志，并返回 `true` 表示错误已处理。 |
+| 97–103 | 用 `try-with-resources` 打开 `res/raw` 资源文件描述符，传给 `setDataSource()` 后调用 `prepareAsync()` 在后台异步解码，不卡住主线程。 |
+| 110–120 | `setPlaying(shouldPlay)` 先检查：还没准备好或者本来就处于目标状态就直接跳过；否则调用 `start()` 或 `pause()` 并更新 `isPlaying`。 |
+| 123–127 | `rewind()` 在音轨已就绪时调用 `seekTo(0)` 回到开头。 |
+| 130–134 | `release()` 先把 `isPrepared` 置为 `false`，再释放 `MediaPlayer` 占用的原生解码资源。 |
 
-在主菜单，切换开关会调用 `MusicSettings.setEnabled()`，打开菜单时用 `isEnabled()` 初始化开关。 [MusicSettings.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/MusicSettings.java)
+---
 
-```java
-static boolean isEnabled(Context context) {
-    return preferences(context).getBoolean(AUDIO_ENABLED, true);
-}
+## 9. MySoundPool.java
 
-static void setEnabled(Context context, boolean isEnabled) {
-    preferences(context).edit().putBoolean(AUDIO_ENABLED, isEnabled).apply();
-}
-```
+负责 4 种低延迟短音效的预加载和并发播放。 [MySoundPool.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/MySoundPool.java)
 
-- 两个方法都使用同一个键 `AUDIO_ENABLED`。首次使用时还没有保存这个键，所以 `getBoolean(..., true)` 返回默认值 `true`。
-- `edit()` 取得设置编辑器，`putBoolean()` 放入新值，`apply()` 立即更新内存并安排写入磁盘。当用户下一次开局，页面把最新设置随 Intent 传给游戏页。关闭时游戏页不会创建音频对象。
+### 1–85 行 · 预加载回调与按事件触发音效
 
-### 4. 绘制线程怎样通知页面结算
+| 行 | 这行在做什么 |
+| --- | --- |
+| 1、3–12 | 声明包，引入 `SoundPool`、`GameEvent`、`EnumMap`、`HashSet` 和 `Set`。 |
+| 18–22 | 定义 `soundPool`、事件到音效 ID 的映射表 `sounds`、已加载完成的 ID 集合 `loaded` 和释放标记 `isReleased`。 |
+| 30–31 | 构造方法通过 `SoundPool.Builder` 创建最多支持 4 路同时发声的音效池，并绑定游戏音频属性。 |
+| 32–36 | 注册加载完成监听：只要没释放且 `status == 0`（加载成功），就把该音效 `id` 记进 `loaded` 集合。 |
+| 37–41 | 依次预加载 4 个 `.wav` 文件：`BULLET_HIT`、`SUPPLY_COLLECTED`、`BOMB_EXPLODED`、`GAME_OVER`。 |
+| 50–52 | `load()` 调用 `soundPool.load()` 启动异步加载，并把返回的整数编号放进 `sounds` 表。 |
+| 59–65 | `play(event)` 从 `sounds` 取出 `Integer id`（没有绑定音效的事件如 `BOSS_ENTERED` 会取到 `null`）。只有 `loaded.contains(id)` 为真才播放；`GAME_OVER` 优先级设为 `2`（其余为 `1`），左右声道音量 `0.8f`，不循环（`0`），原速（`1f`）。 |
+| 72–78 | `setPaused()` 在页面退到后台或失焦时调用 `autoPause()`，回来时调用 `autoResume()`。 |
+| 81–85 | `release()` 置 `isReleased = true` 并释放 `SoundPool`。 |
 
-`GameSession.update()` 返回 `EnumSet<GameEvent>`。尖括号表示集合里装的是哪类元素。这里的 `EnumSet` 专门存放枚举，某一帧即使命中多次，集合也只会有一个 `BULLET_HIT`。下面的代码在绘图线程里运行。 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java)
+---
 
-```java
-EnumSet<GameEvent> events = session.update();
-drawFrame();
-if (!events.isEmpty()) {
-    FrameEvents frame = new FrameEvents(events, session.getScore());
-    screenHandler.obtainMessage(FRAME_EVENTS, frame).sendToTarget();
-}
-```
+## 10. GameActivity 与 BaseGame 的衔接行段
 
-- `FrameEvents` 是一个 Java record，把本帧事件和当时的分数组成一个对象。Java 根据 record 的声明生成构造方法以及 `events()`、`score()` 这样的取值方法。
-- `obtainMessage(FRAME_EVENTS, frame)` 创建要发送的消息，`FRAME_EVENTS` 是消息类型，`frame` 是携带的数据。`sendToTarget()` 将这条消息交给 Handler 的队列，绘制线程随后可以继续执行。
+实验三把「难度选择 → 游戏线程产事件 → 主线程播声音并弹结算」串成闭环，核心落点在 [BaseGame.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/BaseGame.java) 和 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)（完整逐行讲解可结合[实验二](task-02-android-migration.md)和[实验五第 9 节](task-05-network-battle.md#9-gameactivityjava)对照看）：
 
-游戏页用 `new Handler(Looper.getMainLooper(), this::handleGameMessage)` 建立主线程 Handler。`this::handleGameMessage` 是方法引用，表示消息轮到执行时，调用这个 Activity 的 `handleGameMessage()`。 [GameActivity.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)
+| 文件与行号 | 这段代码在实验三里起什么作用 |
+| --- | --- |
+| `GameActivity.java` 34 | 创建绑定在主线程 `Looper` 上的 `gameHandler`，收到消息后自动调用 `handleGameMessage()`。 |
+| `GameActivity.java` 54–58 | `createIntent()` 打包难度字符串（`difficulty.name()`）和声音开关，供 `MainActivity` 启动单机局。 |
+| `GameActivity.java` 85、90–96 | `onCreate()` 读回 `difficulty`、用 `DifficultyLabels.nameOf()` 设置顶部标题，并在声音开启时创建 `GameAudio(getApplicationContext())`。 |
+| `GameActivity.java` 125–138 | `startRound()` 重置 `finalScore = IN_PROGRESS`、新建 `BaseGame`，并调用 `audio.startRound()` 把音乐倒回开头。 |
+| `GameActivity.java` 142–177、193–202 | `onResume()` / `onPause()` 同步调用 `audio.setForeground(true/false)` 申请或放弃焦点；`onDestroy()` 清空消息队列并调 `audio.release()`。 |
+| `BaseGame.java` 27、181–186、263–264 | 游戏线程在 `run()` 拿到非空 `events` 时，打包成 `FrameEvents(events, session.getScore())`，经 `screenHandler.obtainMessage(FRAME_EVENTS, frame).sendToTarget()` 投递到主线程。 |
+| `GameActivity.java` 210–226 | `handleGameMessage()` 在主线程收到帧消息后，先调 `audio.playEvents(frame.events())` 切曲播音效；单机收到 `GAME_OVER` 时记下 `finalScore` 并调 `showResult()`。 |
+| `GameActivity.java` 304–324 | `showResult()` 弹出不可取消的结算框：点「记录成绩」调用 `saveResult()` 跳本地榜，点「再玩一局」重调 `startRound()`，点「返回菜单」调 `finish()`。 |
 
-```java
-private boolean handleGameMessage(Message message) {
-    if (message.what != BaseGame.FRAME_EVENTS || isFinishing() || isDestroyed()) {
-        return false;
-    }
-    BaseGame.FrameEvents frame = (BaseGame.FrameEvents) message.obj;
-    if (audio != null) {
-        audio.playEvents(frame.events());
-    }
-    boolean gameOver = frame.events().contains(GameEvent.GAME_OVER);
-    if (battle != null) {
-        battle.reportScore(frame.score(), gameOver);
-    } else if (gameOver) {
-        finalScore = frame.score();
-        showResult();
-    }
-    return true;
-}
-```
+**走一遍具体例子（普通难度打到 300 分出 Boss，随后阵亡）**：
+1. 在 `MainActivity` 保持音乐开启并点「普通」→ `createIntent()` 装入 `"NORMAL"` 和 `true`。
+2. `GameActivity.onCreate()` 创建 `GameAudio` 和普通难度的 `BaseGame`；`onResume()` 拿到焦点后，`MyMediaPlayer` 开始循环播放 `bgm.wav`。
+3. 累计到 300 分时，`GameSession.update()` 产出 `BOSS_ENTERED` → `BaseGame` 经 `gameHandler` 送回主线程 → `GameAudio.playEvents()` 令 `MyMediaPlayer` 暂停 `bgm.wav` 并播放 `bgm_boss.wav`。
+4. 英雄机血量归零，产出 `GAME_OVER` → `GameAudio` 停止背景乐并由 `MySoundPool` 以高优先级播放 `game_over.wav` → `GameActivity.showResult()` 弹出结算框。
 
-1. `message.what` 是发送时填写的类型。先确认消息属于游戏帧，界面也没有关闭，再往下处理。
-2. `message.obj` 可携带各种对象。括号中的 `BaseGame.FrameEvents` 是强制类型转换，告诉 Java 这里要按实际放进去的类型取值。检查类型编号后再转换，有助于让发送端与接收端对齐。
-3. 如果有音频对象，先按事件播放声音。单人模式收到 `GAME_OVER` 后，用消息中的分数设置 `finalScore`，再弹出结算。当前版本的双人模式会把同一事件转交给实验五的 `BattleMatch`，等服务端结算。返回 `true` 表示该回调已处理这条消息。每局只产生一次结束事件。
-
-### 5. 首领配乐如何接替普通配乐
-
-`GameAudio.playEvents()` 根据 `BOSS_ENTERED`、`BOSS_LEFT` 和 `GAME_OVER` 更新状态。只有页面在前台且获得音频焦点时才允许播放。音频焦点由系统协调，例如其他应用需要播放声音时，游戏可能暂时失去焦点。 [GameAudio.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/GameAudio.java)
-
-```java
-private void sync() {
-    if (isBossActive) {
-        regular.setPlaying(false);
-        boss.setPlaying(canPlay);
-    } else {
-        boss.setPlaying(false);
-        regular.setPlaying(canPlay);
-    }
-}
-```
-
-这是 `MyMediaPlayer` 的曲目切换逻辑。普通曲和首领曲各有一个播放器。首领出现时先暂停普通曲，再按当前播放许可决定是否启动首领曲。首领离场时反过来操作，普通曲从暂停的位置继续。对局结束时背景乐会暂停。音频未准备好时 `setPlaying()` 会先返回，准备完成的回调再尝试同步播放状态。 [MyMediaPlayer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/MyMediaPlayer.java)
-
-### 6. 短音效为什么要等加载回调
-
-`MySoundPool` 用一张表保存事件与音效编号的对应关系，例如 `BULLET_HIT` 对应子弹命中音效。文件加载成功后，回调会把编号加入 `loaded` 集合，播放前才能检查它是否准备好。 [MySoundPool.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/MySoundPool.java)
-
-```java
-void play(GameEvent event) {
-    Integer id = sounds.get(event);
-    if (loaded.contains(id)) {
-        int priority = event == GameEvent.GAME_OVER ? 2 : 1;
-        soundPool.play(id, 0.8f, 0.8f, priority, 0, 1f);
-    }
-}
-```
-
-- `Integer` 是整数的对象类型。和 `int` 相比，它可以用 `null` 表示「表里找不到这个事件」。找不到或还没加载时，条件不成立，就跳过这次播放。
-- `? :` 是条件表达式。游戏结束音效的优先级为 2，其他音效为 1。`play()` 的两个 `0.8f` 是左右声道音量，后面的 `0` 表示不循环，`1f` 表示正常速度。
-- 切到后台会暂停音频，销毁游戏页会释放播放器。再玩一局时，游戏页创建新的 `BaseGame`，状态重新开始，曲目也回到开头。
+---
 
 ## 运行与验证
 
-1. 从主菜单依次选择三档难度，核对标题、背景和出敌差异。
-2. 开启声音，检查普通背景乐和命中、补给、结束音效。普通或困难达到首领门槛后试听曲目切换，首领离场后应回到普通曲。
-3. 关闭音乐与音效，重新启动应用，确认开关记住了上次状态。打开声音进入游戏，再按 Home 离开并返回，检查游戏和声音能否恢复。
-4. 与敌机相撞，核对最终分数，点击「再玩一局」检查初始生命值。运行 `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` 可以检查构建和游戏事件测试。
-
-已在 API 36 模拟器验证难度切换、普通背景乐播放状态、静音设置保留、后台暂停和结算重玩。首领出现有单元测试覆盖，首领配乐和各短音效的实际听感仍待试听。
+1. 从主菜单依次进入「简单」「普通」「困难」，核对顶部标题、背景图和敌机数量/速度差异。
+2. 开启音乐进入普通难度，确认背景乐循环播放，击中、拾取、炸弹均能听到短音效；打到 300 分出现 Boss 时确认切为 Boss 配乐，击毁 Boss 后切回普通配乐。
+3. 关闭音乐开关并彻底退出重开 App，确认开关状态保留，进入游戏全程静音。
+4. 开声状态下按 Home 切到后台再切回，确认游戏与音乐同步暂停和恢复；阵亡后核对结算得分，点「再玩一局」确认血量回满 100 且音乐从头开始。
+5. 运行 `./gradlew :app:testDebugUnitTest --offline`，14 项单元测试覆盖 Boss 登场事件、`GAME_OVER` 仅触发一次等核心逻辑。
 
 ## 小结
 
-按钮监听把用户选择交给 Intent，Intent 把参数送到游戏页。游戏线程则用 Handler 送回本帧事件。理解这两次传递后，就能分别定位难度参数、音效触发和结算页面的代码。
+实验三的核心是两条通信链：**主菜单通过 `Intent` 和 `SharedPreferences` 把配置交给游戏页；游戏线程通过 `GameEvent` 和主线程 `Handler` 把音频与结算事件送回页面。** 弄清 `GameAudio` 如何用 `isForeground && hasAudioFocus` 统管 `MyMediaPlayer`（长音乐）和 `MySoundPool`（短音效），整套界面与声音逻辑就全部通了。

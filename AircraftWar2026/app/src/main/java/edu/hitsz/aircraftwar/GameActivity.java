@@ -19,6 +19,10 @@ import edu.hitsz.aircraftwar.network.BattleMatch;
 
 import java.util.UUID;
 
+/**
+ * 对局页面，承载单机闯关和双人联机对战。
+ * 在主线程协调游戏画布 {@link BaseGame}、音频 {@link GameAudio}、联机状态机 {@link BattleMatch} 和结算弹窗。
+ */
 public final class GameActivity extends Activity {
     private static final String EXTRA_DIFFICULTY = "difficulty";
     private static final String EXTRA_SOUND_ENABLED = "sound_enabled";
@@ -39,18 +43,41 @@ public final class GameActivity extends Activity {
     private boolean isResumed;
     private AlertDialog resultDialog;
 
+    /**
+     * 构造打开单机对局页面的意图，附带选中的难度和声音开关状态。
+     *
+     * @param context 发起跳转的页面或上下文
+     * @param difficulty 本局使用的游戏难度
+     * @param isSoundEnabled 是否开启背景音乐与音效
+     * @return 启动 {@link GameActivity} 所需的 {@link Intent}
+     */
     static Intent createIntent(Context context, Difficulty difficulty, boolean isSoundEnabled) {
         return new Intent(context, GameActivity.class)
                 .putExtra(EXTRA_DIFFICULTY, difficulty.name())
                 .putExtra(EXTRA_SOUND_ENABLED, isSoundEnabled);
     }
 
+    /**
+     * 构造打开双人联机对战页面的意图，联机模式固定使用普通难度并附带服务端地址。
+     *
+     * @param context 发起跳转的页面或上下文
+     * @param host 对战服务端的主机名或 IP 地址
+     * @param isSoundEnabled 是否开启背景音乐与音效
+     * @return 启动联机模式 {@link GameActivity} 所需的 {@link Intent}
+     */
     static Intent createBattleIntent(Context context, String host, boolean isSoundEnabled) {
         return createIntent(context, Difficulty.NORMAL, isSoundEnabled).putExtra(EXTRA_BATTLE_HOST, host);
     }
 
+    /**
+     * 由 Android 在页面创建时调用，负责加载布局、恢复保存的结算状态，并按入口启动单机或联机流程。
+     *
+     * @param savedInstanceState 页面被系统回收重建时传回的临时状态，首次进入时为 {@code null}
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Bundle savedInstanceState 是页面的“临时存档袋”，专门用来在页面被系统意外销毁并重建时
+        // （最常见是旋转屏幕或切到后台内存不足被系统回收），把页面刚才的状态抢救回来，防止进度直接清零。
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_game);
         ScreenInsets.applyTo(findViewById(R.id.game_root));
@@ -75,6 +102,12 @@ public final class GameActivity extends Activity {
         }
     }
 
+    /**
+     * 初始化联机对战状态栏并连接服务端。页面重建时不重连，直接关闭以避免旧对局状态错乱。
+     *
+     * @param host 对战服务端的主机名或 IP 地址
+     * @param savedInstanceState 页面重建时传入的状态，非空说明已脱离原联机连接
+     */
     private void startBattle(String host, Bundle savedInstanceState) {
         if (savedInstanceState != null) {
             finish();
@@ -88,6 +121,7 @@ public final class GameActivity extends Activity {
         battle.connect(host);
     }
 
+    /** 重置本局成绩与局编号，创建新的 {@link BaseGame} 画布并启动对应音频与绘制循环。 */
     private void startRound() {
         finalScore = IN_PROGRESS;
         roundId = UUID.randomUUID().toString();
@@ -103,6 +137,7 @@ public final class GameActivity extends Activity {
         game.setScreenActive(isResumed);
     }
 
+    /** 由 Android 在页面回到前台时调用，恢复音频播放、刷新联机界面并唤醒游戏循环。 */
     @Override
     protected void onResume() {
         super.onResume();
@@ -128,6 +163,7 @@ public final class GameActivity extends Activity {
         }
     }
 
+    /** 由 Android 在页面退到后台或被遮挡时调用，暂停游戏循环与音频播放。 */
     @Override
     protected void onPause() {
         isResumed = false;
@@ -140,6 +176,11 @@ public final class GameActivity extends Activity {
         super.onPause();
     }
 
+    /**
+     * 在页面可能被系统销毁前保存当前最终得分与局编号，供重建后恢复结算弹窗。
+     *
+     * @param outState 系统提供的状态保存容器
+     */
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         outState.putInt(STATE_SCORE, finalScore);
@@ -147,6 +188,7 @@ public final class GameActivity extends Activity {
         super.onSaveInstanceState(outState);
     }
 
+    /** 由 Android 在页面销毁前调用，清空未处理的帧消息，并关闭联机连接与音频资源。 */
     @Override
     protected void onDestroy() {
         gameHandler.removeCallbacksAndMessages(null);
@@ -159,6 +201,12 @@ public final class GameActivity extends Activity {
         super.onDestroy();
     }
 
+    /**
+     * 在主线程处理游戏线程通过 {@link Handler} 发来的单帧事件，触发音效、上报联机得分或弹出结算。
+     *
+     * @param message 游戏线程投递的消息，{@code what} 为 {@link BaseGame#FRAME_EVENTS}
+     * @return 消息已被当前页面消费时返回 {@code true}，否则返回 {@code false}
+     */
     private boolean handleGameMessage(Message message) {
         if (message.what != BaseGame.FRAME_EVENTS || isFinishing() || isDestroyed()) {
             return false;
@@ -177,6 +225,11 @@ public final class GameActivity extends Activity {
         return true;
     }
 
+    /**
+     * 根据 {@link BattleMatch} 的最新状态刷新顶部提示文字，并在开局或终态时启停游戏与弹出结果。
+     *
+     * @param state 主线程上最新的联机对战状态快照
+     */
     private void renderBattle(BattleMatch.State state) {
         if (isFinishing() || isDestroyed()) {
             return;
@@ -205,6 +258,12 @@ public final class GameActivity extends Activity {
         }
     }
 
+    /**
+     * 在联机对局结束、对手离开或连接断开时显示不可取消的结算对话框。
+     *
+     * @param state 终态时的联机状态，用于判断是否有胜负结果与己方最终得分
+     * @param status 显示在对话框正文中的状态说明文本
+     */
     private void showBattleResult(BattleMatch.State state, String status) {
         if (!isResumed || resultDialog != null) {
             return;
@@ -223,6 +282,12 @@ public final class GameActivity extends Activity {
         resultDialog.setOnDismissListener(unused -> resultDialog = null);
     }
 
+    /**
+     * 将服务端返回的胜负结果映射为对应的中文标题字符串资源 ID。
+     *
+     * @param state 已结算的联机状态，其 {@code outcome()} 非空
+     * @return 对应胜、负或平局的字符串资源 ID
+     */
     private int battleOutcome(BattleMatch.State state) {
         return switch (state.outcome()) {
             case WIN -> R.string.battle_won;
@@ -231,11 +296,17 @@ public final class GameActivity extends Activity {
         };
     }
 
+    /**
+     * 带着本局难度、得分和局编号跳转到本地排行榜页面保存成绩，并关闭当前对局页面。
+     *
+     * @param score 本局最终得分
+     */
     private void saveResult(int score) {
         startActivity(RankActivity.createResultIntent(this, difficulty, score, roundId));
         finish();
     }
 
+    /** 在单机对局结束且页面位于前台时弹出结算框，提供保存成绩、再来一局和返回菜单三个选项。 */
     private void showResult() {
         if (!isResumed || isFinishing() || resultDialog != null) {
             return;
