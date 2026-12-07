@@ -60,6 +60,53 @@ All code generated or modified by the agent must follow these principles:
 
 - Explain who calls the code, where its inputs come from, or why a check is needed when those details help the reader follow the program. Keep comments short and update them when the behavior changes.
 
+#### Javadoc Conventions
+
+All production Java source files (`src/main`) created or modified by the agent must use consistent Chinese Javadoc (`/** ... */`) matching the existing codebase style (see [GameServer.java](AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server/GameServer.java), [BattleServer.java](AircraftWar2026/server/src/main/java/edu/hitsz/aircraftwar/server/BattleServer.java), and [GameActivity.java](AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/GameActivity.java)):
+
+- **Coverage:** Add Javadoc to classes, interfaces, enums, records, nested types, enum constants, public/package-private constants, constructors, and methods in `src/main`. Test files do not require full Javadoc.
+
+- **Language and tone:** Write in plain, concise Chinese for a beginner learning Java and Android. End summary sentences with a Chinese period (`。`); omit trailing periods on `@param`, `@return`, and `@throws` descriptions.
+
+- **Single-line vs. multi-line:**
+  - Use single-line `/** 简短说明。 */` for constants, enum entries, short inner classes, and parameterless `void` methods without Javadoc tags.
+  - Use multi-line `/** ... */` for top-level types, multi-sentence descriptions, and any declaration that includes `@param`, `@return`, or `@throws`.
+
+- **What to explain:**
+  - On types, describe the responsibility in 1–2 sentences and note thread ownership or key collaborators when relevant. For `record` declarations, document each component with `@param`.
+  - On constructors and methods, state what it does and clarify who calls it (e.g., Android lifecycle, `SurfaceHolder`, game thread, main thread) or important locking/lifecycle behavior when non-obvious.
+
+- **Tags and inline markup:**
+  - Leave one blank `*` line between the summary and tags. Order tags as `@param`, `@return`, `@throws` (with generic `<T>` parameters documented via `@param <T>`).
+  - Use `{@code ...}` for literals, keywords, identifiers, and resource/SQL tokens (e.g., `{@code null}`, `{@code true}`, `{@code round_id}`), and `{@link TypeName}` for type/member references.
+
+- **Maintenance:** Keep Javadoc updated whenever signatures or behavior change. If a documented file is covered by a line-by-line table in `docs/tasks/`, update the affected line numbers in the same task.
+
+Example:
+
+```java
+/**
+ * 管理对局页面的核心状态。
+ * 所有方法在主线程调用，负责协调画布 {@link BaseGame} 与音频。
+ */
+final class Example {
+    /** 发往主线程的消息编号。 */
+    static final int EVENT_CODE = 1;
+
+    /** 重置当前状态并准备新一局。 */
+    void reset() { ... }
+
+    /**
+     * 按名称还原难度枚举，无法识别时回退到默认值。
+     *
+     * @param name 从 {@code Intent} 中读取的难度名称，例如 {@code "NORMAL"}
+     * @return 匹配的 {@link Difficulty} 枚举值
+     * @throws IllegalArgumentException 参数格式不合法时抛出
+     */
+    Difficulty parse(String name) { ... }
+}
+```
+
 ### 2.4 Complexity Management
 
 - Avoid premature optimization.
@@ -323,7 +370,7 @@ The documentation serves two purposes:
 
 The documentation must be written for a beginner with little Android experience and a weak Java foundation. For each experiment with implementation code, write a walkthrough that teaches the feature through real excerpts from the repository.
 
-Use the existing walkthroughs for [Android migration](docs/tasks/task-02-android-migration.md), [navigation and audio](docs/tasks/task-03-interface-and-audio.md), and [ranking and SQLite](docs/tasks/task-04-rank-and-sqlite.md) as examples of the expected depth.
+Use the existing walkthroughs for [Android migration](docs/tasks/task-02-android-migration.md), [navigation and audio](docs/tasks/task-03-interface-and-audio.md), [ranking and SQLite](docs/tasks/task-04-rank-and-sqlite.md), and [online battle and cloud ranks](docs/tasks/task-05-network-battle.md) as examples of the expected depth and line-by-line format.
 
 ### 9.1 Documentation Organization
 
@@ -418,6 +465,18 @@ Use short, focused fenced code blocks to teach the main steps of the feature. Ev
 
 Keep the surrounding detail proportional to the step. The reader should be able to follow the excerpt and use the link to see the complete method.
 
+##### Line-by-Line Code Walkthrough Format
+
+For experiment walkthroughs that explain source files in full (matching [task-03-interface-and-audio.md](docs/tasks/task-03-interface-and-audio.md), [task-04-rank-and-sqlite.md](docs/tasks/task-04-rank-and-sqlite.md), and [task-05-network-battle.md](docs/tasks/task-05-network-battle.md)):
+
+- **Reading-order table:** Include a table in the overview listing the files in execution or dependency order, each with a section link and a guiding question (`先回答一个问题`) so the reader knows why they are opening that file.
+- **One numbered section per source file:** Use `## N. FileName.java`, start with a 1–2 sentence summary of the file's responsibility, and include a repository-relative link to the file.
+- **Line-range subsections and two-column tables:** Divide longer files into cohesive `### <start>–<end> 行 · <主题>` subsections and document the code with a `| 行 | 这行在做什么 |` table:
+  - Combine consecutive imports, multi-line statements, or tightly coupled lines into one row (e.g., `1、3–7`, `34–35`), and omit blank lines and Javadoc comment blocks (the reader can read `/** ... */` directly in source).
+  - Write line numbers only **after** all source code and Javadoc edits are finalized, so every table row, subsection heading, and prose line reference matches the exact current file.
+  - Explain who calls each method, where inputs come from, what state or UI changes, and what unfamiliar Java/Android syntax means right where it appears.
+- **Key excerpts alongside tables:** Pull out short fenced code blocks after critical tables to highlight pivotal branches, callbacks, or SQL/network statements, paired with a concrete worked example tracing real values across those lines.
+
 #### 5. Running and Verification
 
 Provide practical instructions for verifying the implementation.
@@ -499,11 +558,12 @@ Before completing a task, review its documentation:
 - Are unfamiliar Android and Java/Kotlin concepts explained?
 
 - Do the code excerpts match the linked source, and do all source links resolve?
+- Do all line-number headings, `| 行 | 这行在做什么 |` table ranges, prose line references, and cross-document `#anchor` links match the exact current source files and headings?
 - Can the reader follow one concrete example from input through the key code to its visible or stored result?
 - Are implementation details, expected results, and verification claims consistent with the actual project?
 - Can the reader independently reproduce and verify the experiment?
 
-When changing an experiment, update affected excerpts, explanations, and verification steps in the same task.
+When changing an experiment—including adding or editing Javadoc or inline comments—update all affected line numbers, excerpts, explanations, and verification steps in the same task.
 
 Never generate documentation that describes code behavior inaccurately or claims functionality that has not been implemented.
 
