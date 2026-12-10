@@ -532,22 +532,18 @@ battle.connect(host);
 
 这个类负责记住**这台手机眼里的对局进展**。例如甲自己阵亡、乙还活着时，甲的阶段是 `LOCAL_FINISHED`。甲的游戏停止更新，`BattleMatch` 还可以继续收乙的分数。它把需要联网的事交给下一节的 `BattleClient`。 [BattleMatch.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/network/BattleMatch.java)
 
+除字段初始化外，状态赋值与页面通知都集中到 `updateState(nextState, shouldNotify)`。调用位置负责构造下一份状态，并决定是否通知；普通报分只更新记录，阵亡和服务端消息才通知页面。原有阶段、协议和公开接口保持不变。
+
+### 12–69 行 · 阶段、状态快照与线程交接
+
 | 行 | 这行在做什么 |
 | --- | --- |
-| 1、3–9 | 声明网络包，引入共用消息、安排任务的 `Executor` 和接收数据的 `Consumer`。这个类的对局状态由页面主线程处理。 |
-| 10–16 | `Phase` 列出连接中、等待、游戏中、本机阵亡等阶段。最终结算、对手离开和断线是三种终止状态。 |
-| 18–25 | `State` 把阶段、本机分数、对手分数、对手是否阵亡和胜负放在一起。新建时正在连接，两人都为 0 分，胜负未知。 |
-| 27–32 | 建立网络层，登记两种处理动作。收到消息就把 `receive(message)` 交给主线程。断开则把 `end(DISCONNECTED)` 交给主线程。 |
-| 34–41 | `connect()` 先把「正在连接」通知页面，再让网络层连接。`state()` 供页面恢复时查询最新状态。 |
-| 43–46 | `reportScore()` 只在进行中处理。没有死亡且分数与上次相同时直接返回，避免重复报分。 |
-| 47–53 | 把总分和死亡标志转为 `SCORE` 或 `DEAD`，交给网络层发送。本机阵亡时切到 `LOCAL_FINISHED` 并立即通知页面，连接仍用于收对方的更新。 |
-| 55–58 | `receive()` 在主线程处理网络层转交的消息。页面已关闭或对局已终止时跳过。 |
-| 59–63 | `WAITING` 改成等待，`START` 改成开局，`OPPONENT` 更新对手的分数和阵亡状态。更新对手时沿用本机当前阶段。 |
-| 64–68 | `RESULT` 表示服务端结算。先关闭网络，再把双方最终分数和胜负存进 `FINISHED` 状态，通知页面。 |
-| 69–72 | 对手离开发送 `OPPONENT_LEFT`。出现在这里的其他不合适类型按断线处理。 |
-| 74–79 | `end()` 处理断开或中止。在对局尚未结束时关闭连接，保留已知分数并通知页面。 |
-| 81–84 | `publish()` 先保存一份新状态，再调用 `onChange.accept(state)`，执行游戏页登记的 `renderBattle()`。 |
-| 86–91 | 游戏页销毁时调用 `close()`，先标记关闭，再让网络层关闭资源。 |
+| 1、3、5–6、12 | 声明网络包，引入共用消息、安排任务的 `Executor` 和接收数据的 `Consumer`，定义联机状态类。 |
+| 14、16、18、20、22、24、26、28 | `Phase` 定义七个阶段；本机阵亡后还要等对手，最终结算、对手离开和断线才是终止阶段。 |
+| 35–38 | `isTerminal()` 判断当前阶段是否已结束对局。 |
+| 49–51 | `State` 用 Java `record` 保存阶段、双方得分、对手是否阵亡和胜负；编译器自动生成构造方法和取值方法。 |
+| 53–56 | 保存网络客户端和页面回调。初始阶段为连接中，双方为零分，尚未关闭。 |
+| 64–69 | 构造网络客户端，将收消息和断线处理都排入传入的页面执行器。 |
 
 ```java
 client = new BattleClient(
@@ -556,6 +552,45 @@ client = new BattleClient(
 ```
 
 外层 `message ->` 的输入由网络线程提供。里层 `() ->` 表示把「用这条消息更新状态」先包成一个任务，等主线程有机会再执行。断开那条动作只需要知道已经断线，所以没有输入参数。
+
+### 76–127 行 · 报分与处理服务端消息
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 76–79 | `connect()` 经统一入口通知页面当前状态，再让网络层连接。首次调用时页面显示「正在连接」。 |
+| 86–88 | `state()` 返回最新状态，普通报分没有通知页面时也能读到新分数。 |
+| 96–99 | 只有进行中的对局处理报分。分数没变且没有阵亡时返回，避免重复发送。 |
+| 100–103 | 先发送 `SCORE` 或 `DEAD`。普通报分保持 `PLAYING`，仅更新记录；阵亡切到 `LOCAL_FINISHED`，同时通知页面。 |
+| 110–113 | 已关闭或已终止时跳过消息，防止排队中的旧回调覆盖最终结果。 |
+| 114–118 | `WAITING` 和 `START` 分别改为等待和开局；`OPPONENT` 只改变对手信息，保留本机阶段与分数。这些消息都通知页面。 |
+| 119–123 | `RESULT` 先关闭网络，再保存服务端给出的最终分数和胜负，并通知页面。 |
+| 124–127 | 对手离开时按 `OPPONENT_LEFT` 中止；其他不合适的消息类型按断线处理。 |
+
+```java
+updateState(new State(isDead ? Phase.LOCAL_FINISHED : Phase.PLAYING, score,
+        state.opponentScore(), state.isOpponentFinished(), null), isDead);
+```
+
+例如本机从 0 分打到 70 分，`isDead = false`，发送 `SCORE` 后只更新本机记录，页面不收到额外回调。随后仍以 70 分阵亡，虽然分数没变，`isDead = true` 仍会发送 `DEAD`，切到 `LOCAL_FINISHED` 并通知页面等待对手。之后收到对手 50 分的 `OPPONENT`，本机仍保持 `LOCAL_FINISHED`，但页面会收到更新后的对手分数。
+
+### 134–161 行 · 中止、统一更新与关闭
+
+| 行 | 这行在做什么 |
+| --- | --- |
+| 134–141 | `end()` 忽略已关闭或已终止的对局；否则关闭连接，保留已知分数并发布中止状态。 |
+| 149–154 | `updateState()` 是运行期唯一的状态赋值和页面回调入口。先保存 `nextState`，仅当 `shouldNotify` 为真时通知页面。 |
+| 157–161 | 页面销毁时调用 `close()`，标记关闭并释放网络资源，不主动触发页面刷新。 |
+
+```java
+private void updateState(State nextState, boolean shouldNotify) {
+    state = nextState;
+    if (shouldNotify) {
+        onChange.accept(state);
+    }
+}
+```
+
+`shouldNotify` 控制的是页面回调，不控制是否发送网络消息。发送仍由 `reportScore()` 中的 `client.send(...)` 负责，因此减少页面刷新不会漏报分数。
 
 ## 11. BattleClient.java
 
@@ -699,6 +734,22 @@ if (status < 200 || status >= 300) {
 4. 要单独跑服务端测试，在工程目录执行 `./gradlew :server:test`。`BattleServerTest` 检查配对、双方视角的结算和断开处理。`RankHttpServerTest` 检查榜单排序、去重、重启持久化和错误提交。 [BattleServerTest.java](../../AircraftWar2026/server/src/test/java/edu/hitsz/aircraftwar/server/BattleServerTest.java) · [RankHttpServerTest.java](../../AircraftWar2026/server/src/test/java/edu/hitsz/aircraftwar/server/RankHttpServerTest.java)
 
 补写客户端讲解时重新运行了 `:app:testDebugUnitTest` 和 `:server:test`，14 项 Android 单元测试和 4 项服务端测试均通过。之前的双模拟器联调和验收彩排均验证过实时分数、双方结算和跨设备查榜。两次结算样例分别为 110∶0 和 130∶0，对端按相反顺序显示。真机局域网连接仍待实测。
+
+### BattleMatch 状态更新重构的回归检查（2026-12-10）
+
+新增 [BattleMatchTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/network/BattleMatchTest.java) 的 5 项设备测试，在重构前后的版本上均通过。测试在模拟器内建立真实回环 TCP 连接，用任务队列模拟页面线程的串行调度，不依赖外部服务器，也没有新增生产接口：
+
+1. 等待时不上报，进行中只发送变化的分数；普通报分更新记录但不回调页面，同分阵亡仍发送 `DEAD` 并通知一次。
+2. 本机阵亡后仍能更新对手分数；收到结果时保留最终分数与胜负，忽略已排队的后续对手消息。
+3. 对手离开时保留已知分数、通知中止并关闭连接。
+4. 连接断开时保留已知分数并通知页面，随后主动关闭不会重复通知。
+5. 页面先关闭、开局回调后执行时，状态和页面通知均不再变化。
+
+在纯英文临时目录复制同一份工程运行检查，避免 Windows 的中文路径限制，未修改构建配置。已通过调试 APK 构建、`lintDebug`、14 项游戏规则单元测试，以及 API 36 模拟器的 14 项设备测试（本轮新增 5 项，原有 9 项）。`:server:test` 复用已通过的 4 项测试结果。本轮未重做完整双模拟器对战或真机局域网联调。
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :server:test :app:assembleDebug :app:lintDebug :app:connectedDebugAndroidTest
+```
 
 ## 看完后怎么串起来讲
 

@@ -220,7 +220,7 @@ battle = new BattleMatch(gameHandler::post, this::renderBattle);
 ```
 
 - `BattleClient` 在后台读线程收到服务端的一行 JSON 后，通过 `gameHandler::post` 把它投递到主线程执行 `BattleMatch.receive()`；
-- `BattleMatch` 更新完 `State` 后，立刻回调 `GameActivity.renderBattle(state)` 刷新顶部状态条；
+- `BattleMatch` 通过 `updateState(nextState, shouldNotify)` 统一保存状态；服务端消息和本机阵亡会回调 `GameActivity.renderBattle(state)` 刷新顶部状态条，普通本机报分只更新记录；
 - 一旦进入 `PLAYING` 且 `game == null`，`renderBattle()` 才调用 `startRound()` 创建游戏画布开打；
 - 进入终态（`FINISHED` / `OPPONENT_LEFT` / `DISCONNECTED`）时，停掉 `BaseGame` 并弹出联机结算框。
 
