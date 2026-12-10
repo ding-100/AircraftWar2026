@@ -183,7 +183,7 @@ music.setOnCheckedChangeListener((button, isChecked) ->
 
 管理普通背景乐（`R.raw.bgm`）和 Boss 背景乐（`R.raw.bgm_boss`）两条循环音轨。每条音轨包在内部类 `Track` 里，暂停时保留进度。 [MyMediaPlayer.java](../../AircraftWar2026/app/src/main/java/edu/hitsz/aircraftwar/music/MyMediaPlayer.java)
 
-### 1–70 行 · 双轨协调与切曲逻辑
+### 1–66 行 · 双轨协调与切曲逻辑
 
 | 行 | 这行在做什么 |
 | --- | --- |
@@ -193,30 +193,29 @@ music.setOnCheckedChangeListener((button, isChecked) ->
 | 42–46 | `update()` 由 `GameAudio.syncPlayback()` 调用，记下最新状态并调用 `sync()`。 |
 | 49–52 | `reset()` 把两条音轨的进度都倒回 0 毫秒，供新一局从头播起。 |
 | 55–58 | `release()` 释放两条底层 `MediaPlayer`。 |
-| 61–69 | `sync()` 是核心切曲逻辑：有 Boss 时先停普通曲再按 `canPlay` 决定是否播 Boss 曲；无 Boss 时反过来停 Boss 曲、播普通曲。 |
+| 61–66 | `sync()` 先选出当前音轨 `active` 和另一条音轨 `inactive`，先暂停后者，再用 `canPlay` 控制前者。有无 Boss 共用同一套播放步骤。 |
 
 ```java
-if (isBossActive) {
-    regular.setPlaying(false);
-    boss.setPlaying(canPlay);
-} else {
-    boss.setPlaying(false);
-    regular.setPlaying(canPlay);
-}
+Track active = isBossActive ? boss : regular;
+Track inactive = isBossActive ? regular : boss;
+inactive.setPlaying(false);
+active.setPlaying(canPlay);
 ```
 
-### 72–135 行 · 单条音轨 `Track` 的异步准备与控制
+`条件 ? 值一 : 值二` 表示条件成立取值一，否则取值二。例如 `isBossActive = true`、`canPlay = true` 时，`active` 是 Boss 曲，`inactive` 是普通曲；先暂停普通曲，再播放 Boss 曲。若 `canPlay = false`，两首曲子都会暂停。切换顺序保留原来的“先停另一首，再处理当前曲”，不会短暂叠播。
+
+### 69–131 行 · 单条音轨 `Track` 的异步准备与控制
 
 | 行 | 这行在做什么 |
 | --- | --- |
-| 72–75 | 定义内部类 `Track`，保存底层 `MediaPlayer`、是否已解码就绪 `isPrepared`、当前是否在播放 `isPlaying`。 |
-| 84–85 | 构造方法先给播放器设置 `AudioAttributes`。 |
-| 86–90 | 注册准备完成监听：后台解码就绪后，标记 `isPrepared = true`、开启单曲循环 `setLooping(true)`，再立刻调用外层 `sync()`——这样就算准备完成得比 `onResume()` 晚，也能马上补播起来。 |
-| 91–96 | 注册出错监听：播放异常时重置状态、打印警告日志，并返回 `true` 表示错误已处理。 |
-| 97–103 | 用 `try-with-resources` 打开 `res/raw` 资源文件描述符，传给 `setDataSource()` 后调用 `prepareAsync()` 在后台异步解码，不卡住主线程。 |
-| 110–120 | `setPlaying(shouldPlay)` 先检查：还没准备好或者本来就处于目标状态就直接跳过；否则调用 `start()` 或 `pause()` 并更新 `isPlaying`。 |
-| 123–127 | `rewind()` 在音轨已就绪时调用 `seekTo(0)` 回到开头。 |
-| 130–134 | `release()` 先把 `isPrepared` 置为 `false`，再释放 `MediaPlayer` 占用的原生解码资源。 |
+| 69–72 | 定义内部类 `Track`，保存底层 `MediaPlayer`、是否已解码就绪 `isPrepared`、当前是否在播放 `isPlaying`。 |
+| 81–82 | 构造方法先给播放器设置 `AudioAttributes`。 |
+| 83–87 | 注册准备完成监听：后台解码就绪后，标记 `isPrepared = true`、开启单曲循环 `setLooping(true)`，再调用外层 `sync()`。准备完成得比 `onResume()` 晚时，也能按最新状态开始播放。 |
+| 88–93 | 注册出错监听：播放异常时重置状态、打印警告日志，并返回 `true` 表示错误已处理。 |
+| 94–100 | 用 `try-with-resources` 打开 `res/raw` 资源文件描述符，传给 `setDataSource()` 后调用 `prepareAsync()` 在后台异步解码。 |
+| 107–117 | `setPlaying(shouldPlay)` 先检查：还没准备好或者本来就处于目标状态就直接跳过；否则调用 `start()` 或 `pause()` 并更新 `isPlaying`。 |
+| 120–124 | `rewind()` 在音轨已就绪时调用 `seekTo(0)` 回到开头。 |
+| 127–130 | `release()` 先把 `isPrepared` 置为 `false`，再释放 `MediaPlayer` 占用的原生解码资源。 |
 
 ---
 
@@ -264,6 +263,8 @@ if (isBossActive) {
 ---
 
 ## 运行与验证
+
+本轮音轨重构的 2 项新增设备测试已在改动前后通过：加载真实音频资源，核对普通/Boss 配乐互斥播放，以及暂停时切换 Boss 状态仍保持静音。见 [MyMediaPlayerTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/music/MyMediaPlayerTest.java)。API 36 模拟器检查播放器状态；人工听音仍需另行验证。
 
 1. 从主菜单依次进入「简单」「普通」「困难」，核对顶部标题、背景图和敌机数量/速度差异。
 2. 开启音乐进入普通难度，确认背景乐循环播放，击中、拾取、炸弹均能听到短音效；打到 300 分出现 Boss 时确认切为 Boss 配乐，击毁 Boss 后切回普通配乐。

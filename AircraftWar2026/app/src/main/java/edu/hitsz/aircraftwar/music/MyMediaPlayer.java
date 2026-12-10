@@ -57,15 +57,12 @@ final class MyMediaPlayer {
         boss.release();
     }
 
-    /** 按当前 {@code isBossActive} 和 {@code canPlay} 状态决定哪条音轨播放、哪条暂停。 */
+    /** 先暂停非当前音轨，再按播放许可启动或暂停当前音轨，避免两首背景乐重叠。 */
     private void sync() {
-        if (isBossActive) {
-            regular.setPlaying(false);
-            boss.setPlaying(canPlay);
-        } else {
-            boss.setPlaying(false);
-            regular.setPlaying(canPlay);
-        }
+        Track active = isBossActive ? boss : regular;
+        Track inactive = isBossActive ? regular : boss;
+        inactive.setPlaying(false);
+        active.setPlaying(canPlay);
     }
 
     /** 封装单条循环音轨的 {@link MediaPlayer} 实例及其异步准备与播放状态。 */
