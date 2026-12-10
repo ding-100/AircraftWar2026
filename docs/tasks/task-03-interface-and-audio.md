@@ -4,6 +4,8 @@
 
 在实验二的游戏循环上加入主菜单与完整音频系统。玩家可以在主菜单选择「简单」「普通」「困难」、开关背景音乐与音效，并在对局中听到普通背景乐、Boss 专属背景乐及命中/道具/炸弹/结束短音效；英雄机阵亡后弹出结算对话框，可选择「再玩一局」「返回菜单」，或通过实验四接入的「记录成绩」。
 
+本轮只重构现有实现：单机与联机结算共用弹窗的显示和清理逻辑；`onResume()` 先处理联机，再处理单机，减少嵌套；背景音乐先选出当前与非当前音轨，再按统一步骤切换。页面、按钮、难度规则、声音总开关和排行榜/联机调用接口均保持原样。
+
 ## 关键概念
 
 - **XML 布局和 View**：XML 描述按钮、开关等控件长什么样、放在哪里。Android 创建这些控件后，Java 通过 `findViewById()` 找到它们并绑定点击行为。
@@ -245,14 +247,17 @@ active.setPlaying(canPlay);
 
 | 文件与行号 | 这段代码在实验三里起什么作用 |
 | --- | --- |
-| `GameActivity.java` 34 | 创建绑定在主线程 `Looper` 上的 `gameHandler`，收到消息后自动调用 `handleGameMessage()`。 |
-| `GameActivity.java` 54–58 | `createIntent()` 打包难度字符串（`difficulty.name()`）和声音开关，供 `MainActivity` 启动单机局。 |
-| `GameActivity.java` 85、90–96 | `onCreate()` 读回 `difficulty`、用 `DifficultyLabels.nameOf()` 设置顶部标题，并在声音开启时创建 `GameAudio(getApplicationContext())`。 |
-| `GameActivity.java` 125–138 | `startRound()` 重置 `finalScore = IN_PROGRESS`、新建 `BaseGame`，并调用 `audio.startRound()` 把音乐倒回开头。 |
-| `GameActivity.java` 142–177、193–202 | `onResume()` / `onPause()` 同步调用 `audio.setForeground(true/false)` 申请或放弃焦点；`onDestroy()` 清空消息队列并调 `audio.release()`。 |
+| `GameActivity.java` 40 | 创建绑定在主线程 `Looper` 上的 `gameHandler`，收到消息后自动调用 `handleGameMessage()`。 |
+| `GameActivity.java` 60–64 | `createIntent()` 打包难度字符串（`difficulty.name()`）和声音开关，供 `MainActivity` 启动单机局。 |
+| `GameActivity.java` 90、95–101 | `onCreate()` 读回 `difficulty`、用 `DifficultyLabels.nameOf()` 设置顶部标题，并在声音开启时创建 `GameAudio(getApplicationContext())`。 |
+| `GameActivity.java` 130–143 | `startRound()` 重置 `finalScore = IN_PROGRESS`、新建 `BaseGame`，并调用 `audio.startRound()` 把音乐倒回开头。 |
+| `GameActivity.java` 147–185、201–210 | `onResume()` 处理完联机即返回，再处理单机恢复；`onPause()` 暂停游戏与声音，`onDestroy()` 清空消息并释放资源。 |
 | `BaseGame.java` 27、181–186、263–264 | 游戏线程在 `run()` 拿到非空 `events` 时，打包成 `FrameEvents(events, session.getScore())`，经 `screenHandler.obtainMessage(FRAME_EVENTS, frame).sendToTarget()` 投递到主线程。 |
-| `GameActivity.java` 210–226 | `handleGameMessage()` 在主线程收到帧消息后，先调 `audio.playEvents(frame.events())` 切曲播音效；单机收到 `GAME_OVER` 时记下 `finalScore` 并调 `showResult()`。 |
-| `GameActivity.java` 304–324 | `showResult()` 弹出不可取消的结算框：点「记录成绩」调用 `saveResult()` 跳本地榜，点「再玩一局」重调 `startRound()`，点「返回菜单」调 `finish()`。 |
+| `GameActivity.java` 218–234 | `handleGameMessage()` 在主线程收到帧消息后，先调 `audio.playEvents(frame.events())` 切曲播音效；单机收到 `GAME_OVER` 时记下 `finalScore` 并调 `showResult()`。 |
+| `GameActivity.java` 306–318 | `saveResult()` 带着成绩跳本地榜；`showResult()` 只配置单机标题、分数、保存和重玩按钮。 |
+| `GameActivity.java` 325–335 | `showResultDialog()` 是单机与联机共用的显示入口：页面不在前台、正在退出或已有弹窗时返回；统一添加返回菜单按钮、禁止取消，关闭后清空 `resultDialog`。 |
+
+例如普通难度结束后，`showResult()` 把本局分数和按钮动作交给 `showResultDialog()`。按钮回调仍分别调用 `saveResult(finalScore)` 和 `startRound()`；共用方法只负责弹窗的生命周期，不决定成绩或对局规则。
 
 **走一遍具体例子（普通难度打到 300 分出 Boss，随后阵亡）**：
 1. 在 `MainActivity` 保持音乐开启并点「普通」→ `createIntent()` 装入 `"NORMAL"` 和 `true`。
@@ -264,13 +269,28 @@ active.setPlaying(canPlay);
 
 ## 运行与验证
 
-本轮音轨重构的 2 项新增设备测试已在改动前后通过：加载真实音频资源，核对普通/Boss 配乐互斥播放，以及暂停时切换 Boss 状态仍保持静音。见 [MyMediaPlayerTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/music/MyMediaPlayerTest.java)。API 36 模拟器检查播放器状态；人工听音仍需另行验证。
-
 1. 从主菜单依次进入「简单」「普通」「困难」，核对顶部标题、背景图和敌机数量/速度差异。
 2. 开启音乐进入普通难度，确认背景乐循环播放，击中、拾取、炸弹均能听到短音效；打到 300 分出现 Boss 时确认切为 Boss 配乐，击毁 Boss 后切回普通配乐。
 3. 关闭音乐开关并彻底退出重开 App，确认开关状态保留，进入游戏全程静音。
 4. 开声状态下按 Home 切到后台再切回，确认游戏与音乐同步暂停和恢复；阵亡后核对结算得分，点「再玩一局」确认血量回满 100 且音乐从头开始。
 5. 运行 `./gradlew :app:testDebugUnitTest --offline`，14 项单元测试覆盖 Boss 登场事件、`GAME_OVER` 仅触发一次等核心逻辑。
+
+### 本轮重构的回归检查
+
+在纯英文临时目录复制同一份 Android 工程执行检查，避免 Windows 的中文路径检查拦截；未修改项目的 SDK、依赖或构建配置。在改动前后的版本上运行相同的新增设备测试，核对行为一致：
+
+- [GameActivityResultTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/GameActivityResultTest.java)：重复结束消息只显示一个弹窗，重玩创建新一局，返回关闭页面，后台收到结果延后显示，保存时把原难度、分数和局编号交给排行榜。测试在消息边界注入结果，不依赖随机刷怪；后台场景直接调用生命周期方法，不等同于真实进程回收测试。
+- [MyMediaPlayerTest.java](../../AircraftWar2026/app/src/androidTest/java/edu/hitsz/aircraftwar/music/MyMediaPlayerTest.java)：在 API 36 模拟器加载真实音频资源，检查普通/Boss 切换时仅目标音轨播放，以及暂停期间切换 Boss 状态仍然静音。模拟器无音频输出，本测试检查播放器状态，不代替人工听音。
+
+2026-12-10 已通过：调试 APK 构建、`lintDebug`、14 项游戏规则单元测试、4 项服务端测试，以及 API 36 模拟器的 9 项设备测试（本轮新增 5 项，原有 SQLite 3 项和贴图 1 项）。新增 5 项测试在重构前后的版本上均通过。服务端代码未变，最终联合检查复用了本轮基线中已通过的服务端结果。本轮未重做双模拟器联机、真机验证或人工听音。
+
+另用本地 TCP 测试端向模拟器发送 `START` 后分别发送 `RESULT` 和 `OPPONENT_LEFT`，检查真实联机页面：正常结束显示 70∶50 和保存/回主菜单按钮；对手离开只显示中止原因和回主菜单按钮。两种情况下都能返回菜单。该检查覆盖共用弹窗在联机页面的表现，不代替两名玩家的完整联调。
+
+Windows 下在英文路径的工程目录运行：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :server:test :app:assembleDebug :app:lintDebug :app:connectedDebugAndroidTest
+```
 
 ## 小结
 

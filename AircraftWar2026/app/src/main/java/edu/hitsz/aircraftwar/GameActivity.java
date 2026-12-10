@@ -24,11 +24,17 @@ import java.util.UUID;
  * 在主线程协调游戏画布 {@link BaseGame}、音频 {@link GameAudio}、联机状态机 {@link BattleMatch} 和结算弹窗。
  */
 public final class GameActivity extends Activity {
+    /** 页面跳转时携带的难度名称。 */
     private static final String EXTRA_DIFFICULTY = "difficulty";
+    /** 页面跳转时携带的声音总开关。 */
     private static final String EXTRA_SOUND_ENABLED = "sound_enabled";
+    /** 联机入口携带的服务器地址，单机入口不传此项。 */
     private static final String EXTRA_BATTLE_HOST = "battle_host";
+    /** 页面重建时恢复的局编号。 */
     private static final String STATE_ROUND = "round_id";
+    /** 页面重建时恢复的最终得分。 */
     private static final String STATE_SCORE = "score";
+    /** 尚未结算的标记，与合法的零分成绩区分。 */
     private static final int IN_PROGRESS = -1;
 
     private final Handler gameHandler = new Handler(Looper.getMainLooper(), this::handleGameMessage);
@@ -76,8 +82,7 @@ public final class GameActivity extends Activity {
      */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Bundle savedInstanceState 是页面的“临时存档袋”，专门用来在页面被系统意外销毁并重建时
-        // （最常见是旋转屏幕或切到后台内存不足被系统回收），把页面刚才的状态抢救回来，防止进度直接清零。
+        // savedInstanceState 只恢复最终得分和局编号，正在进行的对局仍会重新开始。
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_game);
         ScreenInsets.applyTo(findViewById(R.id.game_root));
@@ -151,15 +156,18 @@ public final class GameActivity extends Activity {
             if (game != null && state.phase() == BattleMatch.Phase.PLAYING) {
                 game.setScreenActive(true);
             }
-        } else if (!isFinishing()) {
-            if (audio != null) {
-                audio.setForeground(true);
-            }
-            if (game != null && finalScore == IN_PROGRESS) {
-                game.setScreenActive(true);
-            } else if (finalScore != IN_PROGRESS) {
-                showResult();
-            }
+            return;
+        }
+        if (isFinishing()) {
+            return;
+        }
+        if (audio != null) {
+            audio.setForeground(true);
+        }
+        if (finalScore != IN_PROGRESS) {
+            showResult();
+        } else if (game != null) {
+            game.setScreenActive(true);
         }
     }
 
@@ -265,21 +273,15 @@ public final class GameActivity extends Activity {
      * @param status 显示在对话框正文中的状态说明文本
      */
     private void showBattleResult(BattleMatch.State state, String status) {
-        if (!isResumed || resultDialog != null) {
-            return;
-        }
         boolean hasResult = state.phase() == BattleMatch.Phase.FINISHED;
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle(hasResult ? battleOutcome(state) : R.string.battle_ended)
-                .setMessage(status)
-                .setNegativeButton(R.string.return_to_menu, (unused, button) -> finish())
-                .setCancelable(false);
+                .setMessage(status);
         if (hasResult) {
             dialog.setPositiveButton(R.string.save_round, (unused, button) ->
                     saveResult(state.score()));
         }
-        resultDialog = dialog.show();
-        resultDialog.setOnDismissListener(unused -> resultDialog = null);
+        showResultDialog(dialog);
     }
 
     /**
@@ -308,14 +310,23 @@ public final class GameActivity extends Activity {
 
     /** 在单机对局结束且页面位于前台时弹出结算框，提供保存成绩、再来一局和返回菜单三个选项。 */
     private void showResult() {
-        if (!isResumed || isFinishing() || resultDialog != null) {
-            return;
-        }
-        resultDialog = new AlertDialog.Builder(this)
+        showResultDialog(new AlertDialog.Builder(this)
                 .setTitle(R.string.game_over)
                 .setMessage(getString(R.string.final_score, finalScore))
                 .setPositiveButton(R.string.save_round, (dialog, button) -> saveResult(finalScore))
-                .setNeutralButton(R.string.play_again, (dialog, button) -> startRound())
+                .setNeutralButton(R.string.play_again, (dialog, button) -> startRound()));
+    }
+
+    /**
+     * 统一显示单机与联机的结算框，负责前台检查、防止重复弹窗和关闭后的引用清理。
+     *
+     * @param builder 已配置标题、正文和模式专属按钮的弹窗构建器
+     */
+    private void showResultDialog(AlertDialog.Builder builder) {
+        if (!isResumed || isFinishing() || resultDialog != null) {
+            return;
+        }
+        resultDialog = builder
                 .setNegativeButton(R.string.return_to_menu, (dialog, button) -> finish())
                 .setCancelable(false)
                 .create();
