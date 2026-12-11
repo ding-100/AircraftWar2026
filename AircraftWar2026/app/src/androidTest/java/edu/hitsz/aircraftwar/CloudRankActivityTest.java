@@ -140,13 +140,20 @@ public final class CloudRankActivityTest {
 
     @Test
     public void failedUploadRestoresActionsAndKeepsTheCurrentBoard() throws Exception {
-        finishInitialLoading();
+        receiveRequest();
+        respond(200, "[{\"id\":9,\"name\":\"ExistingPilot\",\"score\":90,\"playedAt\":1}]");
+        waitFor(() -> list().getAdapter().getCount() == 1);
         chooseLocalScore();
         respond(500, "{}");
         waitFor(() -> activity.findViewById(R.id.rank_add).isEnabled());
         assertBusy(false);
         assertStatus(R.string.cloud_empty, false);
-        instrumentation.runOnMainSync(() -> assertEquals(0, list().getAdapter().getCount()));
+        instrumentation.runOnMainSync(() -> {
+            assertEquals(1, list().getAdapter().getCount());
+            RankEntry entry = (RankEntry) list().getAdapter().getItem(0);
+            assertEquals("ExistingPilot", entry.name());
+            assertEquals(90, entry.score());
+        });
     }
 
     private void finishInitialLoading() throws Exception {
